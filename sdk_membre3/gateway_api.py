@@ -1,0 +1,130 @@
+from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi.responses import Response
+from pydantic import BaseModel
+import ipfs_client
+import fabric_client
+
+app = FastAPI(title="ChainRAG Blockchain & IPFS API")
+
+
+class RegisterDocPayload(BaseModel):
+    doc_id: str
+    sha256_hash: str
+    ipfs_cid: str
+    workspace_id: str
+    author_id: str
+    version: str = "1.0"
+
+
+class ValidateDocPayload(BaseModel):
+    doc_id: str
+    validator_id: str
+    decision: str
+    comment: str
+
+
+class RevokeDocPayload(BaseModel):
+    doc_id: str
+    user_id: str
+    reason: str
+
+
+class WorkspacePayload(BaseModel):
+    workspace_id: str
+    name: str
+    owner_id: str
+
+
+class MemberPayload(BaseModel):
+    workspace_id: str
+    user_id: str
+    role: str
+
+
+@app.post("/ipfs/upload")
+async def upload_file(file: UploadFile = File(...)):
+    try:
+        content = await file.read()
+        cid = ipfs_client.ipfs_upload(content, file.filename or "file.bin")
+        sha256 = ipfs_client.compute_sha256(content)
+        return {"cid": cid, "sha256_hash": sha256}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/ipfs/download/{cid}")
+def download_file(cid: str):
+    try:
+        content = ipfs_client.ipfs_download(cid)
+        return Response(content=content, media_type="application/octet-stream")
+    except Exception as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.post("/fabric/documents/register")
+def register_doc(req: RegisterDocPayload):
+    try:
+        return fabric_client.fabric_register_document(
+            req.doc_id, req.sha256_hash, req.ipfs_cid, req.workspace_id, req.author_id, req.version
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/fabric/documents/validate")
+def validate_doc(req: ValidateDocPayload):
+    try:
+        return fabric_client.fabric_validate_document(
+            req.doc_id, req.validator_id, req.decision, req.comment
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/fabric/documents/revoke")
+def revoke_doc(req: RevokeDocPayload):
+    try:
+        return fabric_client.fabric_revoke_document(req.doc_id, req.user_id, req.reason)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/fabric/documents/{doc_id}")
+def get_doc(doc_id: str):
+    try:
+        return fabric_client.fabric_get_document(doc_id)
+    except Exception as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.get("/fabric/documents/{doc_id}/history")
+def get_doc_history(doc_id: str):
+    try:
+        return fabric_client.fabric_get_document_history(doc_id)
+    except Exception as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.post("/fabric/workspaces")
+def create_workspace(req: WorkspacePayload):
+    try:
+        return fabric_client.fabric_create_workspace(req.workspace_id, req.name, req.owner_id)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/fabric/members")
+def add_member(req: MemberPayload):
+    try:
+        return fabric_client.fabric_add_member(req.workspace_id, req.user_id, req.role)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/fabric/permissions/check")
+def check_permission(workspace_id: str, user_id: str, required_role: str):
+    try:
+        allowed = fabric_client.fabric_check_user_permission(workspace_id, user_id, required_role)
+        return {"allowed": allowed}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))

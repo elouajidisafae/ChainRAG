@@ -1,0 +1,112 @@
+import json
+import os
+import subprocess
+from pathlib import Path
+
+NETWORK_DIR = Path.home() / "chainrag" / "fabric" / "fabric-samples" / "test-network"
+BIN_DIR = NETWORK_DIR.parent / "bin"
+CONFIG_DIR = NETWORK_DIR.parent / "config"
+CHANNEL = "chainrag-channel"
+
+
+def _org1_env() -> dict:
+    env = os.environ.copy()
+    env["PATH"] = f"{BIN_DIR}:{env.get('PATH', '')}"
+    env["FABRIC_CFG_PATH"] = str(CONFIG_DIR)
+    env["CORE_PEER_TLS_ENABLED"] = "true"
+    env["CORE_PEER_LOCALMSPID"] = "Org1MSP"
+    env["CORE_PEER_TLS_ROOTCERT_FILE"] = str(
+        NETWORK_DIR / "organizations/peerOrganizations/org1.example.com/peers/peer0.org1.example.com/tls/ca.crt"
+    )
+    env["CORE_PEER_MSPCONFIGPATH"] = str(
+        NETWORK_DIR / "organizations/peerOrganizations/org1.example.com/users/Admin@org1.example.com/msp"
+    )
+    env["CORE_PEER_ADDRESS"] = "localhost:7051"
+    return env
+
+
+def _invoke(cc_name: str, fn: str, args: list) -> dict:
+    orderer_ca = NETWORK_DIR / "organizations/ordererOrganizations/example.com/orderers/orderer.example.com/msp/tlscacerts/tlsca.example.com-cert.pem"
+    org1_ca = NETWORK_DIR / "organizations/peerOrganizations/org1.example.com/peers/peer0.org1.example.com/tls/ca.crt"
+    org2_ca = NETWORK_DIR / "organizations/peerOrganizations/org2.example.com/peers/peer0.org2.example.com/tls/ca.crt"
+
+    payload = json.dumps({"function": fn, "Args": [str(a) for a in args]})
+    cmd = [
+        "peer", "chaincode", "invoke",
+        "-o", "localhost:7050",
+        "--ordererTLSHostnameOverride", "orderer.example.com",
+        "--tls", "--cafile", str(orderer_ca),
+        "-C", CHANNEL,
+        "-n", cc_name,
+        "--peerAddresses", "localhost:7051", "--tlsRootCertFiles", str(org1_ca),
+        "--peerAddresses", "localhost:9051", "--tlsRootCertFiles", str(org2_ca),
+        "--waitForEvent",
+        "-c", payload,
+    ]
+
+    res = subprocess.run(cmd, cwd=str(NETWORK_DIR), env=_org1_env(), capture_output=True, text=True, timeout=30)
+    if res.returncode != 0:
+        raise RuntimeError(f"Fabric invoke error ({fn}): {res.stderr.strip()}")
+
+    return {"status": "OK", "function": fn, "args": args}
+
+
+def _query(cc_name: str, fn: str, args: list):
+    payload = json.dumps({"function": fn, "Args": [str(a) for a in args]})
+    cmd = ["peer", "chaincode", "query", "-C", CHANNEL, "-n", cc_name, "-c", payload]
+
+    res = subprocess.run(cmd, cwd=str(NETWORK_DIR), env=_org1_env(), capture_output=True, text=True, timeout=15)
+    if res.returncode != 0:
+        raise RuntimeError(f"Fabric query error ({fn}): {res.stderr.strip()}")
+
+    out = res.stdout.strip()
+    try:
+        return json.loads(out)
+    except json.JSONDecodeError:
+        return out
+
+
+def fabric_register_document(doc_id: str, sha256_hash: str, ipfs_cid: str, workspace_id: str, author_id: str, version: str = "1.0") -> dict:
+    res = _invoke("document_registry", "RegisterDocument", [doc_id, sha256_hash, ipfs_cid, workspace_id, version, author_id])
+    hist = fabric_get_document_history(doc_id)
+    tx_id = hist[0]["tx_id"] if hist else ""
+    return {**res, "doc_id": doc_id, "status": "PENDING", "tx_id": tx_id}
+
+
+def fabric_validate_document(doc_id: str, validator_id: str, decision: str, comment: str) -> dict:
+    res = _invoke("document_registry", "ValidateDocument", [doc_id, validator_id, decision, comment])
+    doc = fabric_get_document(doc_id)
+    hist = fabric_get_document_history(doc_id)
+    tx_id = hist[0]["tx_id"] if hist else ""
+    return {**res, "document": doc, "tx_id": tx_id}
+
+
+def fabric_revoke_document(doc_id: str, user_id: str, reason: str) -> dict:
+    res = _invoke("document_registry", "RevokeDocument", [doc_id, user_id, reason])
+    hist = fabric_get_document_history(doc_id)
+    tx_id = hist[0]["tx_id"] if hist else ""
+    return {**res, "doc_id": doc_id, "status": "REVOKED", "tx_id": tx_id}
+
+
+def fabric_get_document(doc_id: str) -> dict:
+    return _query("document_registry", "GetDocument", [doc_id])
+
+
+def fabric_get_document_history(doc_id: str) -> list:
+    return _query("document_registry", "GetDocumentHistory", [doc_id])
+
+
+def fabric_create_workspace(workspace_id: str, name: str, owner_id: str) -> dict:
+    return _invoke("workspace_governance", "CreateWorkspace", [workspace_id, name, owner_id])
+
+
+def fabric_add_member(workspace_id: str, user_id: str, role: str) -> dict:
+    return _invoke("workspace_governance", "AddMember", [workspace_id, user_id, role])
+
+
+def fabric_revoke_member(workspace_id: str, user_id: str) -> dict:
+    return _invoke("workspace_governance", "RevokeMember", [workspace_id, user_id])
+
+
+def fabric_check_user_permission(workspace_id: str, user_id: str, required_role: str) -> bool:
+    return bool(_query("workspace_governance", "CheckPermission", [workspace_id, user_id, required_role]))

@@ -1,0 +1,209 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/hyperledger/fabric-contract-api-go/contractapi"
+)
+
+type SmartContract struct {
+	contractapi.Contract
+}
+
+type Workspace struct {
+	WorkspaceID string `json:"workspace_id"`
+	Name        string `json:"name"`
+	OwnerID     string `json:"owner_id"`
+	CreatedAt   string `json:"created_at"`
+	IsActive    bool   `json:"is_active"`
+}
+
+type MemberRole struct {
+	WorkspaceID string `json:"workspace_id"`
+	UserID      string `json:"user_id"`
+	Role        string `json:"role"` // System Administrator | Workspace Manager | Document Manager | End User | Auditor
+	AssignedAt  string `json:"assigned_at"`
+	Status      string `json:"status"` // ACTIVE | REVOKED
+}
+
+func (s *SmartContract) CreateWorkspace(ctx contractapi.TransactionContextInterface, workspaceID string, name string, ownerID string) error {
+	wsKey := fmt.Sprintf("WORKSPACE_%s", workspaceID)
+	existsBytes, err := ctx.GetStub().GetState(wsKey)
+	if err != nil {
+		return err
+	}
+	if existsBytes != nil {
+		return fmt.Errorf("le workspace %s existe deja", workspaceID)
+	}
+
+	txTimestamp, err := ctx.GetStub().GetTxTimestamp()
+	if err != nil {
+		return err
+	}
+	formattedTime := time.Unix(txTimestamp.Seconds, int64(txTimestamp.Nanos)).UTC().Format(time.RFC3339)
+
+	ws := Workspace{
+		WorkspaceID: workspaceID,
+		Name:        name,
+		OwnerID:     ownerID,
+		CreatedAt:   formattedTime,
+		IsActive:    true,
+	}
+
+	wsJSON, err := json.Marshal(ws)
+	if err != nil {
+		return err
+	}
+
+	// Le créateur devient automatiquement Workspace Manager actif
+	member := MemberRole{
+		WorkspaceID: workspaceID,
+		UserID:      ownerID,
+		Role:        "Workspace Manager",
+		AssignedAt:  formattedTime,
+		Status:      "ACTIVE",
+	}
+	memberJSON, err := json.Marshal(member)
+	if err != nil {
+		return err
+	}
+	memberKey := fmt.Sprintf("MEMBER_%s_%s", workspaceID, ownerID)
+	if err := ctx.GetStub().PutState(memberKey, memberJSON); err != nil {
+		return err
+	}
+
+	return ctx.GetStub().PutState(wsKey, wsJSON)
+}
+
+func (s *SmartContract) AddMember(ctx contractapi.TransactionContextInterface, workspaceID string, userID string, role string) error {
+	validRoles := map[string]bool{
+		"System Administrator": true,
+		"Workspace Manager":    true,
+		"Document Manager":     true,
+		"End User":             true,
+		"Auditor":              true,
+	}
+	if !validRoles[role] {
+		return fmt.Errorf("role non reconnu: %s", role)
+	}
+
+	txTimestamp, err := ctx.GetStub().GetTxTimestamp()
+	if err != nil {
+		return err
+	}
+	formattedTime := time.Unix(txTimestamp.Seconds, int64(txTimestamp.Nanos)).UTC().Format(time.RFC3339)
+
+	member := MemberRole{
+		WorkspaceID: workspaceID,
+		UserID:      userID,
+		Role:        role,
+		AssignedAt:  formattedTime,
+		Status:      "ACTIVE",
+	}
+
+	memberJSON, err := json.Marshal(member)
+	if err != nil {
+		return err
+	}
+
+	memberKey := fmt.Sprintf("MEMBER_%s_%s", workspaceID, userID)
+	return ctx.GetStub().PutState(memberKey, memberJSON)
+}
+
+func (s *SmartContract) RevokeMember(ctx contractapi.TransactionContextInterface, workspaceID string, userID string) error {
+	memberKey := fmt.Sprintf("MEMBER_%s_%s", workspaceID, userID)
+	memberJSON, err := ctx.GetStub().GetState(memberKey)
+	if err != nil {
+		return err
+	}
+	if memberJSON == nil {
+		return fmt.Errorf("le membre %s n'existe pas dans le workspace %s", userID, workspaceID)
+	}
+
+	var member MemberRole
+	if err := json.Unmarshal(memberJSON, &member); err != nil {
+		return err
+	}
+
+	member.Status = "REVOKED"
+	updatedJSON, err := json.Marshal(member)
+	if err != nil {
+		return err
+	}
+
+	return ctx.GetStub().PutState(memberKey, updatedJSON)
+}
+
+func (s *SmartContract) CheckPermission(ctx contractapi.TransactionContextInterface, workspaceID string, userID string, requiredRole string) (bool, error) {
+	memberKey := fmt.Sprintf("MEMBER_%s_%s", workspaceID, userID)
+	memberJSON, err := ctx.GetStub().GetState(memberKey)
+	if err != nil {
+		return false, err
+	}
+	if memberJSON == nil {
+		return false, nil
+	}
+
+	var member MemberRole
+	if err := json.Unmarshal(memberJSON, &member); err != nil {
+		return false, err
+	}
+
+	if member.Status != "ACTIVE" {
+		return false, nil
+	}
+
+	// System Administrator et Workspace Manager ont les droits d'administration sur le workspace
+	if member.Role == "System Administrator" || member.Role == "Workspace Manager" {
+		return true, nil
+	}
+
+	return member.Role == requiredRole, nil
+}
+
+func (s *SmartContract) GetWorkspace(ctx contractapi.TransactionContextInterface, workspaceID string) (*Workspace, error) {
+	wsKey := fmt.Sprintf("WORKSPACE_%s", workspaceID)
+	wsJSON, err := ctx.GetStub().GetState(wsKey)
+	if err != nil {
+		return nil, err
+	}
+	if wsJSON == nil {
+		return nil, fmt.Errorf("workspace %s introuvable", workspaceID)
+	}
+
+	var ws Workspace
+	if err := json.Unmarshal(wsJSON, &ws); err != nil {
+		return nil, err
+	}
+	return &ws, nil
+}
+
+func (s *SmartContract) GetMember(ctx contractapi.TransactionContextInterface, workspaceID string, userID string) (*MemberRole, error) {
+	memberKey := fmt.Sprintf("MEMBER_%s_%s", workspaceID, userID)
+	memberJSON, err := ctx.GetStub().GetState(memberKey)
+	if err != nil {
+		return nil, err
+	}
+	if memberJSON == nil {
+		return nil, fmt.Errorf("membre %s introuvable dans le workspace %s", userID, workspaceID)
+	}
+
+	var member MemberRole
+	if err := json.Unmarshal(memberJSON, &member); err != nil {
+		return nil, err
+	}
+	return &member, nil
+}
+
+func main() {
+	chaincode, err := contractapi.NewChaincode(&SmartContract{})
+	if err != nil {
+		fmt.Printf("Erreur creation chaincode WorkspaceGovernance: %s", err.Error())
+		return
+	}
+	if err := chaincode.Start(); err != nil {
+		fmt.Printf("Erreur demarrage chaincode: %s", err.Error())
+	}
+}

@@ -1,0 +1,16 @@
+services:
+  ipfs_node:
+    image: ipfs/kubo:v0.26.0
+    container_name: chainrag_ipfs
+    restart: unless-stopped
+    ports:
+      - "4001:4001"       # P2P Swarm
+      - "8080:8080"       # Passerelle Web (lecture des documents)
+      - "5001:5001"       # API RPC (upload et requêtes)
+    volumes:
+      - ipfs_staging:/export
+      - ipfs_data:/data/ipfs
+
+volumes:
+  ipfs_staging:
+  ipfs_data:
