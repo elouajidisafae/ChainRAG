@@ -5,3 +5,5 @@ __pycache__/
 data/
 storage/
 .pytest_cache/
+storage/
+eval/results/
