@@ -17,7 +17,8 @@ class DemoLLM:
 
     def generate(self, system, prompt):
         self.prompts.append(prompt)
-        return "La politique des congés prévoit 25 jours de congés payés [S1]."
+        days = 30 if "30 jours" in prompt else 25
+        return f"La politique des congés prévoit {days} jours de congés payés [S1]."
 
 
 def main():
@@ -82,6 +83,37 @@ def main():
         print("CHUNK ALTÉRÉ : 50 jours. Le document reste APPROVED, mais la preuve Merkle est rejetée.")
         qdrant.client.set_payload(qdrant.collection, {"text": chunk.text}, [chunk.chunk_id])
 
+        revised = content.replace(b"25 jours", b"30 jours")
+        v2 = pipeline.prepare(revised, "conges.txt", workspace, doc_id=doc_id, version=2)
+        root_v2, _ = v2.chunk_proofs()
+        upload_v2 = api.post("/ipfs/upload", files={"file": ("conges.txt", revised)}).raise_for_status().json()
+        api.post(f"/fabric/documents/{doc_id}/versions", json={
+            "version": "2", "sha256_hash": upload_v2["sha256_hash"], "ipfs_cid": upload_v2["cid"],
+            "author_id": "test_rag", "merkle_root": root_v2, "merkle_format": FORMAT,
+            "chunk_count": len(v2.chunks),
+        }).raise_for_status()
+        indexed_v2 = pipeline.ingest_bytes(revised, "conges.txt", workspace, doc_id=doc_id, version=2)
+        assert indexed_v2.indexed_chunks == len(v2.chunks)
+        assert qdrant.count(workspace_id=workspace, doc_ids=[doc_id]) == len(indexed.chunks) + len(v2.chunks)
+
+        version_url = f"/fabric/documents/{doc_id}/versions"
+        assert api.get(f"{version_url}/2").raise_for_status().json()["status"] == "PENDING"
+        before = rag.ask(question, workspace_id=workspace, user_id=member, top_k=1)
+        assert before.status == AnswerStatus.ANSWERED and {source.version for source in before.sources} == {1}
+        assert "25 jours" in llm.prompts[-1] and "30 jours" not in llm.prompts[-1]
+        print(f"V2 PENDING : le RAG répond avec V1. {before.answer}")
+
+        api.post(f"{version_url}/2/activate", json={
+            "validator_id": "test_rag", "comment": "V2 indexée et validée",
+        }).raise_for_status()
+        assert api.get(f"{version_url}/1").raise_for_status().json()["status"] == "SUPERSEDED"
+        assert api.get(f"{version_url}/2").raise_for_status().json()["status"] == "APPROVED"
+        after = rag.ask(question, workspace_id=workspace, user_id=member, top_k=1)
+        assert after.status == AnswerStatus.ANSWERED and {source.version for source in after.sources} == {2}
+        assert "30 jours" in llm.prompts[-1] and "25 jours" not in llm.prompts[-1]
+        print(f"V2 APPROVED, V1 SUPERSEDED : le RAG répond avec V2. {after.answer}")
+
+        calls_before_revoke = len(llm.prompts)
         api.post("/fabric/documents/revoke", json={
             "doc_id": doc_id, "user_id": "test_rag", "reason": "Test de révocation RAG",
         }).raise_for_status()
@@ -89,7 +121,7 @@ def main():
         assert any(chunk.doc_id == doc_id for chunk in hits)
         result = rag.ask(question, workspace_id=workspace, user_id=member)
         assert result.status == AnswerStatus.NO_CONTEXT and not result.sources
-        assert len(llm.prompts) == 1
+        assert len(llm.prompts) == calls_before_revoke
         print("REVOKED : Qdrant retrouve le chunk, mais le RAG l'écarte avant le modèle.")
 
 

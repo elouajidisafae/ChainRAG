@@ -39,25 +39,29 @@ type HistoryQueryResult struct {
 }
 
 func (s *SmartContract) RegisterDocument(ctx contractapi.TransactionContextInterface, docID string, sha256Hash string, ipfsCID string, workspaceID string, version string, authorID string) error {
-	return s.register(ctx, docID, sha256Hash, ipfsCID, workspaceID, version, authorID, "", "", 0)
+	return s.register(ctx, docID, sha256Hash, ipfsCID, workspaceID, version, authorID, "", "", 0, docID)
 }
 
 func (s *SmartContract) RegisterDocumentWithMerkle(ctx contractapi.TransactionContextInterface, docID string, sha256Hash string, ipfsCID string, workspaceID string, version string, authorID string, root string, format string, count string) error {
+	return s.registerWithManifest(ctx, docID, sha256Hash, ipfsCID, workspaceID, version, authorID, root, format, count, docID)
+}
+
+func (s *SmartContract) registerWithManifest(ctx contractapi.TransactionContextInterface, docID, sha256Hash, ipfsCID, workspaceID, version, authorID, root, format, count, key string) error {
 	digest, hashErr := hex.DecodeString(root)
 	chunkCount, countErr := strconv.ParseUint(count, 10, 53)
 	if hashErr != nil || len(digest) != 32 || countErr != nil || chunkCount == 0 || format != "chainrag-chunks-v1" {
 		return fmt.Errorf("manifeste Merkle invalide")
 	}
-	return s.register(ctx, docID, sha256Hash, ipfsCID, workspaceID, version, authorID, hex.EncodeToString(digest), format, chunkCount)
+	return s.register(ctx, docID, sha256Hash, ipfsCID, workspaceID, version, authorID, hex.EncodeToString(digest), format, chunkCount, key)
 }
 
-func (s *SmartContract) register(ctx contractapi.TransactionContextInterface, docID string, sha256Hash string, ipfsCID string, workspaceID string, version string, authorID string, root string, format string, count uint64) error {
-	exists, err := s.DocumentExists(ctx, docID)
+func (s *SmartContract) register(ctx contractapi.TransactionContextInterface, docID string, sha256Hash string, ipfsCID string, workspaceID string, version string, authorID string, root string, format string, count uint64, key string) error {
+	existing, err := ctx.GetStub().GetState(key)
 	if err != nil {
 		return err
 	}
-	if exists {
-		return fmt.Errorf("le document avec l'ID %s existe deja", docID)
+	if existing != nil {
+		return fmt.Errorf("le document %s ou sa version %s existe deja", docID, version)
 	}
 
 	txTimestamp, err := ctx.GetStub().GetTxTimestamp()
@@ -88,7 +92,111 @@ func (s *SmartContract) register(ctx contractapi.TransactionContextInterface, do
 		return err
 	}
 
-	return ctx.GetStub().PutState(docID, docJSON)
+	return ctx.GetStub().PutState(key, docJSON)
+}
+
+func (s *SmartContract) StageDocumentVersion(ctx contractapi.TransactionContextInterface, docID, version, sha256Hash, ipfsCID, authorID, root, format, count string) error {
+	active, err := s.GetDocument(ctx, docID)
+	if err != nil {
+		return err
+	}
+	if err := checkNewVersion(active, version); err != nil {
+		return err
+	}
+	key, err := versionKey(ctx, docID, version)
+	if err != nil {
+		return err
+	}
+	return s.registerWithManifest(ctx, docID, sha256Hash, ipfsCID, active.WorkspaceID, version, authorID, root, format, count, key)
+}
+
+func (s *SmartContract) GetDocumentVersion(ctx contractapi.TransactionContextInterface, docID, version string) (*Document, error) {
+	current, err := s.GetDocument(ctx, docID)
+	if err != nil {
+		return nil, err
+	}
+	if current.Version == version {
+		return current, nil
+	}
+	key, err := versionKey(ctx, docID, version)
+	if err != nil {
+		return nil, err
+	}
+	data, err := ctx.GetStub().GetState(key)
+	if err != nil {
+		return nil, err
+	}
+	if data == nil {
+		return nil, fmt.Errorf("version %s inexistante pour %s", version, docID)
+	}
+	var doc Document
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	return &doc, nil
+}
+
+func (s *SmartContract) ActivateDocumentVersion(ctx contractapi.TransactionContextInterface, docID, version, validatorID, comment string) error {
+	active, err := s.GetDocument(ctx, docID)
+	if err != nil {
+		return err
+	}
+	if err := checkNewVersion(active, version); err != nil {
+		return err
+	}
+	pending, err := s.GetDocumentVersion(ctx, docID, version)
+	if err != nil {
+		return err
+	}
+	if pending.Status != "PENDING" {
+		return fmt.Errorf("la version %s doit etre PENDING", version)
+	}
+	oldKey, err := versionKey(ctx, docID, active.Version)
+	if err != nil {
+		return err
+	}
+	newKey, err := versionKey(ctx, docID, version)
+	if err != nil {
+		return err
+	}
+	timestamp, err := ctx.GetStub().GetTxTimestamp()
+	if err != nil {
+		return err
+	}
+	active.Status = "SUPERSEDED"
+	pending.Status = "APPROVED"
+	pending.ValidatorID = validatorID
+	pending.ValidationComment = comment
+	pending.ValidationTimestamp = time.Unix(timestamp.Seconds, int64(timestamp.Nanos)).UTC().Format(time.RFC3339)
+	archived, err := json.Marshal(active)
+	if err != nil {
+		return err
+	}
+	activated, err := json.Marshal(pending)
+	if err != nil {
+		return err
+	}
+	if err := ctx.GetStub().PutState(oldKey, archived); err != nil {
+		return err
+	}
+	if err := ctx.GetStub().DelState(newKey); err != nil {
+		return err
+	}
+	return ctx.GetStub().PutState(docID, activated)
+}
+
+func versionKey(ctx contractapi.TransactionContextInterface, docID, version string) (string, error) {
+	return ctx.GetStub().CreateCompositeKey("documentVersion", []string{docID, version})
+}
+
+func checkNewVersion(active *Document, version string) error {
+	current, currentErr := strconv.ParseUint(active.Version, 10, 53)
+	next, nextErr := strconv.ParseUint(version, 10, 53)
+	if active.Status != "APPROVED" || active.MerkleRoot == "" || currentErr != nil || nextErr != nil ||
+		strconv.FormatUint(next, 10) != version || next <= current {
+		return fmt.Errorf("la nouvelle version doit etre superieure a une version approuvee avec manifeste Merkle")
+	}
+	return nil
 }
 
 func (s *SmartContract) ValidateDocument(ctx contractapi.TransactionContextInterface, docID string, validatorID string, decision string, comment string) error {

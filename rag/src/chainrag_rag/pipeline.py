@@ -91,7 +91,10 @@ class IngestionPipeline:
     def _index(self, r: IngestResult, extra: dict) -> int:
         vectors = self.embedder.embed_documents([c.text for c in r.chunks])
         _, proofs = r.chunk_proofs()
-        return self.store.replace_document(r.chunks, vectors, r.workspace_id, r.filename, extra, proofs=proofs)
+        return self.store.replace_document(
+            r.chunks, vectors, r.workspace_id, r.filename, extra, proofs=proofs,
+            preserve_versions=bool(self.settings.fabric_gateway_url),
+        )
 
     def ingest_bytes(self, data: bytes, filename: str, workspace_id: str, doc_id: str | None = None,
                      version: int = 1) -> IngestResult:

@@ -121,3 +121,20 @@ def fabric_revoke_member(workspace_id: str, user_id: str) -> dict:
 
 def fabric_check_user_permission(workspace_id: str, user_id: str, required_role: str) -> bool:
     return _query("workspace_governance", "CheckPermission", [workspace_id, user_id, required_role]) is True
+
+
+def fabric_stage_document_version(
+    doc_id: str, version: str, sha256_hash: str, ipfs_cid: str, author_id: str,
+    merkle_root: str, merkle_format: str, chunk_count: int,
+) -> dict:
+    return _invoke("document_registry", "StageDocumentVersion", [
+        doc_id, version, sha256_hash, ipfs_cid, author_id, merkle_root, merkle_format, chunk_count,
+    ])
+
+
+def fabric_activate_document_version(doc_id: str, version: str, validator_id: str, comment: str) -> dict:
+    return _invoke("document_registry", "ActivateDocumentVersion", [doc_id, version, validator_id, comment])
+
+
+def fabric_get_document_version(doc_id: str, version: str) -> dict:
+    return _query("document_registry", "GetDocumentVersion", [doc_id, version])

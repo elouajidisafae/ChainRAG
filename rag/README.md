@@ -109,13 +109,15 @@ Le [vecteur de référence](tests/test_chunk_merkle.py) fixe les entrées et la 
 
     python -m pytest -q -s tests/test_chunk_merkle.py
 
-Le parcours intégré enregistre la racine, le format et le nombre de chunks avec `POST /fabric/documents/register-with-merkle`. Le champ Fabric `version` est l’identifiant de version utilisé dans les feuilles, actuellement la représentation décimale de la version entière du RAG. Qdrant conserve les preuves individuelles, et le graphe vérifie le texte retrouvé contre le manifeste Fabric avant de construire le prompt. Le manifeste historique du RAG garde son format initial. Le registre Fabric conserve une entrée par `doc_id`, la bascule entre plusieurs versions d’un même document reste à implémenter.
+Le parcours intégré enregistre la racine, le format et le nombre de chunks avec `POST /fabric/documents/register-with-merkle`. Le champ Fabric `version` est l’identifiant de version utilisé dans les feuilles, actuellement la représentation décimale de la version entière du RAG. Qdrant conserve les preuves individuelles, et le graphe vérifie le texte retrouvé contre le manifeste Fabric avant de construire le prompt. Le manifeste historique du RAG garde son format initial. La mise à jour du registre conserve le même `doc_id` et ajoute une version numérique distincte. Déposer une version avec `POST /fabric/documents/{doc_id}/versions`, puis l’indexer dans le même workspace. La version déposée reste `PENDING`. Après avoir vérifié que l’indexation est complète, le backend peut appeler `POST /fabric/documents/{doc_id}/versions/{version}/activate`. La transaction Fabric rend cette version `APPROVED` et archive l’ancienne en `SUPERSEDED`. L’endpoint `GET /fabric/documents/{doc_id}/versions/{version}` permet de lire ces enregistrements. L’étape d’activation suppose que l’appelant a vérifié Qdrant, qui reste hors de la transaction Fabric.
+
+En mode Fabric, la réindexation conserve les autres versions dans Qdrant. Le RAG lit les versions approuvées avant la recherche, filtre le classement sur ces versions, puis relit le manifeste avant la génération. Cette première implémentation consulte Fabric pour chaque document candidat de la collection ou de la sélection demandée.
 
 Le mode Fabric écarte les documents historiques enregistrés sans racine et les anciens chunks indexés sans preuve. Le mode RAG autonome reste disponible lorsque `FABRIC_GATEWAY_URL` est absente.
 
-Pour mettre à jour un réseau de test où `document_registry` est déjà déployé en version 1.0, séquence 1, exécuter depuis le réseau existant, avec les pairs et l’orderer démarrés :
+Pour mettre à jour un réseau de test où `document_registry` est déjà déployé en version 1.1, séquence 2, exécuter depuis le réseau existant, avec les pairs et l’orderer démarrés :
 
     cd ~/chainrag/fabric/fabric-samples/test-network
-    ./network.sh deployCC -ccn document_registry -ccp ../../../chaincodes/document_registry -ccl go -c chainrag-channel -ccv 1.1 -ccs 2
+    ./network.sh deployCC -ccn document_registry -ccp ../../../chaincodes/document_registry -ccl go -c chainrag-channel -ccv 1.2 -ccs 3
 
-Redémarrer ensuite la passerelle Python. Le scénario `python scripts/test_rag_fabric_reel.py` vérifie l’autorisation, le rejet d’un chunk altéré alors que le document est approuvé, puis la révocation.
+Redémarrer ensuite la passerelle Python. Le scénario `python scripts/test_rag_fabric_reel.py` vérifie l’autorisation, le rejet d’un chunk altéré alors que le document est approuvé, le passage de V1 à V2, puis la révocation.

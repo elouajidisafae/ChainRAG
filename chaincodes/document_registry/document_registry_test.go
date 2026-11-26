@@ -38,4 +38,27 @@ func TestRegisterDocumentWithMerkle(t *testing.T) {
 	if doc.Status != "APPROVED" || doc.MerkleRoot != root || doc.MerkleFormat != "chainrag-chunks-v1" || doc.ChunkCount != 3 {
 		t.Fatalf("manifeste ou statut inattendu : %+v", doc)
 	}
+
+	invoke("tx4", "StageDocumentVersion", "DOC", "2", "sha256-v2", "cid-v2", "author", root, "chainrag-chunks-v1", "3")
+	read := func(tx string, args ...string) Document {
+		t.Helper()
+		var record Document
+		if err := json.Unmarshal(invoke(tx, args...), &record); err != nil {
+			t.Fatal(err)
+		}
+		return record
+	}
+	if current := read("tx5", "GetDocument", "DOC"); current.Version != "1" || current.Status != "APPROVED" {
+		t.Fatalf("version active avant bascule : %+v", current)
+	}
+	if pending := read("tx6", "GetDocumentVersion", "DOC", "2"); pending.Status != "PENDING" {
+		t.Fatalf("nouvelle version avant bascule : %+v", pending)
+	}
+	invoke("tx7", "ActivateDocumentVersion", "DOC", "2", "manager", "ok")
+	if current := read("tx8", "GetDocument", "DOC"); current.Version != "2" || current.Status != "APPROVED" || current.IPFSCID != "cid-v2" {
+		t.Fatalf("version active après bascule : %+v", current)
+	}
+	if old := read("tx9", "GetDocumentVersion", "DOC", "1"); old.Status != "SUPERSEDED" || old.IPFSCID != "cid" {
+		t.Fatalf("ancienne version après bascule : %+v", old)
+	}
 }

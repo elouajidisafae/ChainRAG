@@ -358,3 +358,44 @@ def test_fabric_status_is_checked_again_before_generation(env, monkeypatch):
             assert not answer.retrieved
         assert llm.calls == 1
         assert llm.rewrites == 0
+
+
+def test_fabric_active_version_filters_qdrant_before_top_k(env, monkeypatch):
+    from dataclasses import replace
+
+    import httpx
+
+    settings, embedder, store, _ = env
+    settings = replace(settings, fabric_gateway_url="http://localhost:8001")
+    pipeline = IngestionPipeline(settings, embedder, store)
+    doc_id = "DOC_VERSIONED"
+    v1 = pipeline.ingest_bytes(CLEAN.encode(), "v1.txt", "ws1", doc_id=doc_id, version=1)
+    v2 = pipeline.ingest_bytes(CLEAN.replace("25", "30").encode(), "v2.txt", "ws1", doc_id=doc_id, version=2)
+    assert store.count("ws1", [doc_id]) == len(v1.chunks) + len(v2.chunks)
+
+    active = v1
+
+    def gateway(request):
+        if request.url.path == "/fabric/permissions/check":
+            return httpx.Response(200, json={"allowed": True})
+        assert request.url.path == f"/fabric/documents/{doc_id}"
+        root, _ = active.chunk_proofs()
+        return httpx.Response(200, json={
+            "doc_id": doc_id, "workspace_id": "ws1", "status": "APPROVED",
+            "version": str(active.version), "merkle_root": root,
+            "merkle_format": FORMAT, "chunk_count": len(active.chunks),
+        })
+
+    question = "30 jours de congés payés par an"
+    with httpx.Client(transport=httpx.MockTransport(gateway)) as client:
+        monkeypatch.setattr(httpx, "get", client.get)
+        llm = FakeLLM()
+        graph = RagGraph(settings, embedder, store, llm)
+        before = graph.ask(question, workspace_id="ws1", user_id="member", top_k=1)
+        assert before.status == AnswerStatus.ANSWERED
+        assert {source.version for source in before.sources} == {1}
+        active = v2
+        llm.reply = "30 jours de congés payés par an [S1]."
+        after = graph.ask(question, workspace_id="ws1", user_id="member", top_k=1)
+        assert after.status == AnswerStatus.ANSWERED
+        assert {source.version for source in after.sources} == {2}

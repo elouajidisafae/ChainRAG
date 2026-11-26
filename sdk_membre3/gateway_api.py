@@ -142,3 +142,42 @@ def check_permission(workspace_id: str, user_id: str, required_role: str):
         return {"allowed": allowed}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+class StageVersionPayload(BaseModel):
+    version: str
+    sha256_hash: str
+    ipfs_cid: str
+    author_id: str
+    merkle_root: str
+    merkle_format: str
+    chunk_count: int = Field(gt=0, strict=True)
+
+
+class ActivateVersionPayload(BaseModel):
+    validator_id: str
+    comment: str
+
+
+@app.post("/fabric/documents/{doc_id}/versions")
+def stage_version(doc_id: str, req: StageVersionPayload):
+    try:
+        return fabric_client.fabric_stage_document_version(doc_id, **req.model_dump())
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/fabric/documents/{doc_id}/versions/{version}/activate")
+def activate_version(doc_id: str, version: str, req: ActivateVersionPayload):
+    try:
+        return fabric_client.fabric_activate_document_version(doc_id, version, req.validator_id, req.comment)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/fabric/documents/{doc_id}/versions/{version}")
+def get_version(doc_id: str, version: str):
+    try:
+        return fabric_client.fabric_get_document_version(doc_id, version)
+    except Exception as e:
+        raise HTTPException(status_code=404, detail=str(e))

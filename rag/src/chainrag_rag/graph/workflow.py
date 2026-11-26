@@ -177,9 +177,19 @@ class RagGraph:
     def retrieve(self, st: RagState) -> RagState:
         if st.get("error"):
             return {}
+        active_versions = None
         if self.fabric is not None:
             workspace_id, user_id = st.get("workspace_id"), st.get("user_id")
             if not workspace_id or not user_id or not self.fabric.can_query(workspace_id, user_id):
+                return {"hits": []}
+            active_versions = {}
+            requested_ids = st.get("doc_ids")
+            candidates = requested_ids or [doc["doc_id"] for doc in self.store.list_documents(workspace_id)]
+            for doc_id in dict.fromkeys(candidates):
+                version = self.fabric.approved_manifest(doc_id, workspace_id).get("version")
+                if isinstance(version, str) and version.isascii() and version.isdecimal() and len(version) <= 16:
+                    active_versions[doc_id] = int(version)
+            if not active_versions:
                 return {"hits": []}
         k = st.get("top_k") or self.s.top_k
         queries = list(dict.fromkeys([st.get("search_query") or st["query"], st["query"]]))
@@ -188,7 +198,7 @@ class RagGraph:
             for q in queries:
                 vec = self.embedder.embed_query(q)
                 for h in self.store.search(vec, top_k=k, workspace_id=st.get("workspace_id"), doc_ids=st.get("doc_ids"),
-                                           score_threshold=self.s.score_threshold or None):
+                                           score_threshold=self.s.score_threshold or None, active_versions=active_versions):
                     if h.chunk_id not in merged or h.score > merged[h.chunk_id].score:
                         merged[h.chunk_id] = h
         except (EmbeddingError, VectorStoreError) as e:
@@ -231,24 +241,24 @@ class RagGraph:
 
     def _expand(self, ordered: list[RetrievedChunk], kinds: dict, hits: list[RetrievedChunk], ws: Optional[str]) -> None:
         """Ajoute les passages adjacents des meilleurs résultats et le début des documents les plus pertinents."""
-        present = {(h.doc_id, h.chunk_index) for h in hits}
-        by_doc: dict[str, set[int]] = {}
+        present = {(h.doc_id, h.version, h.chunk_index) for h in hits}
+        by_doc: dict[tuple[str, int], set[int]] = {}
         w = self.s.neighbor_window
         for h in hits[:EXPAND_DOCS * 2]:
-            wanted = by_doc.setdefault(h.doc_id, set())
+            wanted = by_doc.setdefault((h.doc_id, h.version), set())
             for i in range(max(0, h.chunk_index - w), h.chunk_index + w + 1):
-                if (h.doc_id, i) not in present:
+                if (h.doc_id, h.version, i) not in present:
                     wanted.add(i)
-        for doc_id in list(dict.fromkeys(h.doc_id for h in hits))[:EXPAND_DOCS]:
-            if (doc_id, 0) not in present:
-                by_doc.setdefault(doc_id, set()).add(0)
-        for doc_id, idx in by_doc.items():
+        for doc_id, version in list(dict.fromkeys((h.doc_id, h.version) for h in hits))[:EXPAND_DOCS]:
+            if (doc_id, version, 0) not in present:
+                by_doc.setdefault((doc_id, version), set()).add(0)
+        for (doc_id, version), idx in by_doc.items():
             if not idx:
                 continue
-            for c in self.store.get_chunks(doc_id, sorted(idx), ws):
-                if (c.doc_id, c.chunk_index) in present:
+            for c in self.store.get_chunks(doc_id, sorted(idx), ws, version=version):
+                if (c.doc_id, c.version, c.chunk_index) in present:
                     continue
-                present.add((c.doc_id, c.chunk_index))
+                present.add((c.doc_id, c.version, c.chunk_index))
                 kinds[c.chunk_id] = "opening" if c.chunk_index == 0 else "adjacent"
                 ordered.append(c)
 
