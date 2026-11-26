@@ -44,17 +44,75 @@ function documentError(status: number) {
   return 'This request failed. Check that ChainRAG and the Fabric gateway are running.';
 }
 
-function VersionHistory({ endpoint, document, revision, workspace, canUploadVersion, onBusy, onClose }: {
+function RevokeVersion({ endpoint, version, onBusy, onRevoked }: {
+  endpoint: string;
+  version: string;
+  onBusy: (busy: boolean) => void;
+  onRevoked: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+
+  async function revoke(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!reason.trim() || pending) return;
+    setPending(true);
+    onBusy(true);
+    setError('');
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: reason.trim(), expected_version: version }),
+      });
+      if (response.status === 409) throw new Error('The active version has changed. Reopen the version history and try again.');
+      if (!response.ok) throw new Error(documentError(response.status));
+      const result = await response.json();
+      if (result.status !== 'REVOKED') throw new Error('Fabric did not confirm the revocation.');
+      onRevoked();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Revocation could not be completed.');
+    } finally {
+      setPending(false);
+      onBusy(false);
+    }
+  }
+
+  return <div className="version-upload">
+    {open ? <form className="upload-form" onSubmit={revoke}>
+      <p>Revoking version {version} removes it from future chat answers.</p>
+      <label>Revocation reason
+        <textarea rows={3} maxLength={1000} required value={reason} disabled={pending}
+          onChange={(event) => setReason(event.target.value)} />
+      </label>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="review-actions">
+        <button type="submit" className="outline-button revoke-action" disabled={pending || !reason.trim()}>
+          {pending ? 'Revoking…' : 'Confirm revocation'}
+        </button>
+        <button type="button" className="outline-button" disabled={pending} onClick={() => { setOpen(false); setError(''); setReason(''); }}>Cancel</button>
+      </div>
+    </form> : <button type="button" className="outline-button revoke-action" onClick={() => setOpen(true)}>Revoke active version</button>}
+  </div>;
+}
+
+function VersionHistory({ endpoint, document, revision, workspace, canUploadVersion, canRevoke, onBusy, onChanged, onClose }: {
   endpoint: string;
   document: DocumentRecord;
   revision: number;
   workspace: string;
   canUploadVersion: boolean;
+  canRevoke: boolean;
+  onChanged: () => void;
   onBusy: (busy: boolean) => void;
   onClose: () => void;
 }) {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [revoking, setRevoking] = useState(false);
+  const [notice, setNotice] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [versions, setVersions] = useState<DocumentVersion[] | null>(null);
   const [error, setError] = useState('');
@@ -78,11 +136,14 @@ function VersionHistory({ endpoint, document, revision, workspace, canUploadVers
     return () => controller.abort();
   }, [endpoint, revision, refresh]);
 
+  const activeVersion = versions?.find((item) => item.is_current && item.status === 'APPROVED');
+
   return <section className="review-form version-history" aria-label="Version history">
     <div className="version-heading">
       <div><h3>Version history</h3><p className="source-meta">{document.filename ?? document.doc_id}</p></div>
-      <button type="button" className="outline-button" disabled={uploading} onClick={onClose}>Close</button>
+      <button type="button" className="outline-button" disabled={uploading || revoking} onClick={onClose}>Close</button>
     </div>
+    {notice && <p className="decision-notice" role="status">{notice}</p>}
     {error ? <p className="error" role="alert">{error}</p>
       : versions === null ? <p className="waiting" role="status"><LoaderCircle size={16} /> Loading versions…</p>
       : versions.length === 0 ? <p className="list-empty">No versions found.</p>
@@ -110,6 +171,14 @@ function VersionHistory({ endpoint, document, revision, workspace, canUploadVers
           </details>
         </li>
       ))}</ul>}
+    {canRevoke && activeVersion && <RevokeVersion key={activeVersion.version}
+      endpoint={`/api/workspaces/${encodeURIComponent(workspace)}/documents/${encodeURIComponent(document.doc_id)}/revoke`}
+      version={activeVersion.version} onBusy={(busy) => { setRevoking(busy); onBusy(busy); }}
+      onRevoked={() => {
+        setNotice(`Version ${activeVersion.version} revoked.`);
+        setRefresh((value) => value + 1);
+        onChanged();
+      }} />}
     {canUploadVersion && (uploadOpen || (versions?.some((version) => version.is_current && version.status === 'APPROVED' && version.merkle_root && /^\d+$/.test(version.version)) &&
       !versions.some((version) => version.status === 'PENDING'))) && (
       <div className="version-upload">
@@ -123,10 +192,11 @@ function VersionHistory({ endpoint, document, revision, workspace, canUploadVers
   </section>;
 }
 
-export function DocumentList({ workspace, review = false, userId, revision, canUploadVersion = false, onBusy }: {
+export function DocumentList({ workspace, review = false, userId, revision, canUploadVersion = false, canRevoke = false, onBusy }: {
   workspace: string;
   review?: boolean;
   canUploadVersion?: boolean;
+  canRevoke?: boolean;
   userId?: string | null;
   revision: number;
   onBusy: (busy: boolean) => void;
@@ -135,6 +205,7 @@ export function DocumentList({ workspace, review = false, userId, revision, canU
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [versionBusy, setVersionBusy] = useState(false);
   const [viewed, setViewed] = useState<DocumentRecord | null>(null);
   const [selected, setSelected] = useState<DocumentRecord | null>(null);
   const [filename, setFilename] = useState('');
@@ -234,13 +305,15 @@ export function DocumentList({ workspace, review = false, userId, revision, canU
             {review && (document.author_id === userId || !document.author_id
               ? <span className="document-status">Needs another reviewer</span>
               : <button className="outline-button" disabled={pending} onClick={() => open(document)}>Review</button>)}
-            {!review && <button className="outline-button" onClick={() => setViewed(document)}
+            {!review && <button className="outline-button" disabled={versionBusy} onClick={() => setViewed(document)}
               aria-label={`View versions for ${document.filename ?? document.doc_id}`}>Versions</button>}
           </li>
         ))}
       </ul>}
       {viewed && <VersionHistory key={viewed.doc_id} document={viewed} revision={revision}
-        workspace={workspace} canUploadVersion={canUploadVersion} onBusy={onBusy}
+        workspace={workspace} canUploadVersion={canUploadVersion} canRevoke={canRevoke}
+        onBusy={(busy) => { setVersionBusy(busy); onBusy(busy); }}
+        onChanged={() => setReload((value) => value + 1)}
         endpoint={`${base}/${encodeURIComponent(viewed.doc_id)}/versions`} onClose={() => setViewed(null)} />}
       {selected && <form className="upload-form review-form" onSubmit={decide}>
         <h3>{selected.filename ?? selected.doc_id} · Version {selected.version}</h3>

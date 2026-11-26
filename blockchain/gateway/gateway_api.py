@@ -33,6 +33,7 @@ class RevokeDocPayload(BaseModel):
     doc_id: str
     user_id: str
     reason: str
+    expected_version: str | None = None
 
 
 class WorkspacePayload(BaseModel):
@@ -98,6 +99,8 @@ def validate_doc(req: ValidateDocPayload):
 @app.post("/fabric/documents/revoke")
 def revoke_doc(req: RevokeDocPayload):
     try:
+        if req.expected_version is not None:
+            return fabric_client.fabric_revoke_active_version(req.doc_id, req.expected_version, req.user_id, req.reason)
         return fabric_client.fabric_revoke_document(req.doc_id, req.user_id, req.reason)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))

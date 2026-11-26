@@ -329,3 +329,6 @@ h1, h2, h3, p { margin: 0; }
 
 .version-upload { display: grid; gap: 12px; margin-top: 14px; }
 .version-upload > button { justify-self: start; }
+
+.revoke-action { color: #ffada8; border-color: #693b3c; }
+.version-upload .upload-form p { margin-top: 0; }

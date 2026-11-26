@@ -154,3 +154,7 @@ def fabric_list_document_versions(doc_id: str) -> list[dict]:
 
 def fabric_reject_document_version(doc_id: str, version: str, validator_id: str, comment: str) -> dict:
     return _invoke("document_registry", "RejectDocumentVersion", [doc_id, version, validator_id, comment])
+
+
+def fabric_revoke_active_version(doc_id: str, version: str, user_id: str, reason: str) -> dict:
+    return _invoke("document_registry", "RevokeActiveDocumentVersion", [doc_id, version, user_id, reason])

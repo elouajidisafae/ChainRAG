@@ -347,6 +347,26 @@ func (s *SmartContract) RevokeDocument(ctx contractapi.TransactionContextInterfa
 		return err
 	}
 
+	return s.revoke(ctx, doc, revokerID, reason)
+}
+
+func (s *SmartContract) RevokeActiveDocumentVersion(ctx contractapi.TransactionContextInterface, docID, version, revokerID, reason string) error {
+	doc, err := s.GetDocument(ctx, docID)
+	if err != nil {
+		return err
+	}
+	if doc.Version != version || doc.Status != "APPROVED" {
+		return fmt.Errorf("la version approuvee courante a change")
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return fmt.Errorf("un motif de revocation est requis")
+	}
+	return s.revoke(ctx, doc, revokerID, reason)
+}
+
+func (s *SmartContract) revoke(ctx contractapi.TransactionContextInterface, doc *Document, revokerID, reason string) error {
+
 	txTimestamp, err := ctx.GetStub().GetTxTimestamp()
 	if err != nil {
 		return err
@@ -363,7 +383,7 @@ func (s *SmartContract) RevokeDocument(ctx contractapi.TransactionContextInterfa
 		return err
 	}
 
-	return ctx.GetStub().PutState(docID, docJSON)
+	return ctx.GetStub().PutState(doc.DocID, docJSON)
 }
 
 func (s *SmartContract) GetDocument(ctx contractapi.TransactionContextInterface, docID string) (*Document, error) {

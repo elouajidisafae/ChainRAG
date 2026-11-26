@@ -180,11 +180,13 @@ The backend checks the exact workspace role of the session account. The chaincod
 
 The **Versions** action in **Documents** loads the current record and any pending or archived versions from Fabric. The backend checks the session account's workspace role before returning the version data. The view marks the current approved version as **Active in chat**. **Ledger details** exposes the recorded CID, SHA-256, Merkle root and review fields when available.
 
-Deploy document registry version 1.6 on the existing channel. If the currently committed sequence is 6, run:
+Deploy document registry version 1.7 on the existing channel. If the currently committed sequence is 7, run:
 
 ```bash
 cd ~/chainrag/fabric/fabric-samples/test-network
-./network.sh deployCC -ccn document_registry -ccp ../../../blockchain/chaincodes/document_registry -ccl go -c chainrag-channel -ccv 1.6 -ccs 7
+./network.sh deployCC -ccn document_registry -ccp ../../../blockchain/chaincodes/document_registry -ccl go -c chainrag-channel -ccv 1.7 -ccs 8
 ```
 
 If the currently committed sequence differs, use that sequence plus one. Then restart the gateway and backend. The browser can stage a new version of an approved document and send it to Review. A different Workspace Manager activates it after the backend checks the file and verifies Qdrant. Version 1.6 also records rejection of a staged revision, including the reason. A corrected submission gets the next unused version number.
+
+A Workspace Manager can revoke an approved version from the version history. The interface sends the version the reviewer saw, and the chaincode rejects the operation if another version has become active. The file and indexed chunks remain available to the audit workflow. New chat requests exclude the revoked document.

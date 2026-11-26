@@ -43,6 +43,7 @@ def test_chat_uses_verified_sources_and_stops_after_revocation(monkeypatch):
             return httpx.Response(200, json={"document": record})
         assert path == "/fabric/documents/revoke"
         assert json.loads(request.content)["reason"] == "Fin de validité"
+        assert json.loads(request.content)["expected_version"] == "1"
         record["status"] = "REVOKED"
         return httpx.Response(200)
 
@@ -76,7 +77,10 @@ def test_chat_uses_verified_sources_and_stops_after_revocation(monkeypatch):
         assert source["doc_id"] == "DOC_CHAT" and source["version"] == 1
         assert len(model_calls) == 1
 
-        assert api.post(f"{DOC}/revoke", json={"reason": "Fin de validité"}).json()["status"] == "REVOKED"
+        assert api.post(f"{DOC}/revoke", json={"reason": " ", "expected_version": "1"}).status_code == 422
+        assert api.post(f"{DOC}/revoke", json={"reason": "Fin de validité", "expected_version": "2"}).status_code == 409
+        assert record["status"] == "APPROVED"
+        assert api.post(f"{DOC}/revoke", json={"reason": "Fin de validité", "expected_version": "1"}).json()["status"] == "REVOKED"
         answer = api.post(CHAT, json=question)
         assert answer.status_code == 200
         assert answer.json()["status"] == "NO_CONTEXT"

@@ -116,6 +116,7 @@ class ChatResponse(BaseModel):
 
 class RevocationRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
+    expected_version: str | None = Field(default=None, min_length=1, max_length=32)
 
 
 def fetch_document(gateway: httpx.Client, workspace_id: str, doc_id: str) -> dict:
@@ -616,9 +617,12 @@ def create_app() -> FastAPI:
                 record = fetch_document(gateway, workspace_id, doc_id)
                 if record.get("status") != "APPROVED":
                     raise HTTPException(409, "Seule une version approuvée peut être révoquée par cette route.")
-                gateway.post("/fabric/documents/revoke", json={
-                    "doc_id": doc_id, "user_id": user_id, "reason": reason,
-                }).raise_for_status()
+                payload = {"doc_id": doc_id, "user_id": user_id, "reason": reason}
+                if request.expected_version is not None:
+                    if record.get("version") != request.expected_version:
+                        raise HTTPException(409, "The active version has changed. Reload the document and try again.")
+                    payload["expected_version"] = request.expected_version
+                gateway.post("/fabric/documents/revoke", json=payload).raise_for_status()
                 confirmed = fetch_document(gateway, workspace_id, doc_id)
                 if confirmed.get("status") != "REVOKED" or confirmed.get("version") != record.get("version"):
                     raise HTTPException(502, "Fabric n’a pas confirmé la révocation.")

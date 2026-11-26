@@ -118,4 +118,18 @@ func TestRegisterDocumentWithMerkle(t *testing.T) {
 		t.Fatalf("rejet absent de l'historique : %+v", rejected)
 	}
 	invoke("tx19", "StageDocumentVersion", "DOC", "4", "sha256-v4", "cid-v4", "author", root, "chainrag-chunks-v1", "3")
+
+	stale := stub.MockInvoke("stale-revoke", [][]byte{
+		[]byte("RevokeActiveDocumentVersion"), []byte("DOC"), []byte("1"), []byte("manager"), []byte("old"),
+	})
+	if stale.Status == 200 {
+		t.Fatal("une demande pour la version 1 a revoque la version 2")
+	}
+	if current := read("verify-active", "GetDocument", "DOC"); current.Status != "APPROVED" {
+		t.Fatalf("la version 2 doit rester active apres la requete obsolete : %+v", current)
+	}
+	invoke("revoke-v2", "RevokeActiveDocumentVersion", "DOC", "2", "manager", "expired")
+	if current := read("verify-revoked", "GetDocument", "DOC"); current.Status != "REVOKED" || current.Version != "2" || current.ValidationComment != "REVOKED: expired" {
+		t.Fatalf("revocation inattendue : %+v", current)
+	}
 }
