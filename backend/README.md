@@ -60,3 +60,41 @@ curl -i -X POST http://127.0.0.1:8002/workspaces/WS_IMPORT_DEMO/documents/DOC_ID
 Attendre HTTP 200 et `status: APPROVED`. La route requiert le rôle de gestionnaire du workspace, vérifie le SHA-256 IPFS et reconstitue le manifeste Fabric. Elle indexe les chunks, puis vérifie leurs identifiants et leurs preuves après relecture dans Qdrant. L’écriture dans Fabric vient après ces vérifications. Les chunks préparés en cas d’échec restent filtrés par le statut Fabric. Pour une nouvelle tentative après une erreur réseau, relire d’abord l’état Fabric afin de savoir si la transaction a été validée.
 
 Cette route couvre la première version en attente. Les parcours de rejet, d’approbation d’une version suivante et de chat seront exposés séparément. La valeur de `CHAINRAG_DEV_USER_ID` sert uniquement à l’essai local.
+
+## Poser une question avec Ollama sur CPU
+
+Démarrer Ollama dans Ubuntu avec `ollama serve` si le serveur ne tourne pas déjà, puis télécharger le modèle dans un autre terminal.
+
+```bash
+ollama pull qwen2.5:1.5b
+```
+
+Redémarrer le backend en utilisant le **même chemin et la même collection Qdrant** que lors de l’approbation. Le modèle Ollama génère la réponse. Les embeddings de démonstration servent uniquement à retrouver le document déjà indexé.
+
+```bash
+source rag/.venv/bin/activate
+CHAINRAG_DEV_USER_ID=import_demo CHAINRAG_DEMO_EMBEDDINGS=1 \
+  QDRANT_PATH=rag/storage/approval-demo QDRANT_COLLECTION=approval_demo \
+  OLLAMA_BASE_URL=http://127.0.0.1:11434 OLLAMA_MODEL=qwen2.5:1.5b \
+  OLLAMA_NUM_CTX=2048 OLLAMA_TIMEOUT=300 \
+  python -m uvicorn backend.app:create_app --factory --host 127.0.0.1 --port 8002
+```
+
+```bash
+curl -fsS http://127.0.0.1:8002/workspaces/WS_IMPORT_DEMO/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"question":"Combien de jours de congés payés par an pour un salarié à temps plein ?"}' \
+  | python3 -m json.tool
+```
+
+Le statut `ANSWERED` accompagne une réponse avec ses citations et références de source. Le RAG peut renvoyer `UNSUPPORTED` si Ollama génère une réponse sans citation valide ou insuffisamment ancrée dans le contexte. Une demande sans passage admissible renvoie `NO_CONTEXT` et ne déclenche pas Ollama.
+
+Pour vérifier la révocation sur un **document de démonstration**, remplacer `DOC_ID` par son identifiant, appeler la route suivante puis refaire la même demande de chat.
+
+```bash
+curl -fsS http://127.0.0.1:8002/workspaces/WS_IMPORT_DEMO/documents/DOC_ID/revoke \
+  -H 'Content-Type: application/json' \
+  -d '{"reason":"Fin du test de révocation"}'
+```
+
+Si le workspace contient uniquement ce document, la question suivante renvoie `NO_CONTEXT` et une liste de sources vide. La révocation est enregistrée dans Fabric et les chunks restent dans Qdrant.
