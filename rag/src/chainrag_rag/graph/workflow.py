@@ -20,6 +20,7 @@ from typing import Optional, TypedDict
 
 from langgraph.graph import END, StateGraph
 
+from ..adapters.fabric_status import FabricDocumentStatus
 from ..config import Settings
 from ..embeddings import Embedder, EmbeddingError
 from ..grounding import extract_citations, groundedness
@@ -138,6 +139,7 @@ def _history_text(history: list[dict], turns: int) -> str:
 class RagGraph:
     def __init__(self, settings: Settings, embedder: Embedder, store: QdrantStore, llm: LLM):
         self.s, self.embedder, self.store, self.llm = settings, embedder, store, llm
+        self.fabric = FabricDocumentStatus(settings.fabric_gateway_url) if settings.fabric_gateway_url else None
         self.graph = self._build()
 
     # ---------- nœuds ----------
@@ -152,7 +154,7 @@ class RagGraph:
         if st.get("error"):
             return {}
         q, hist = st["query"], st.get("history") or []
-        if not hist and len(q.split()) >= 8:
+        if self.fabric is not None or (not hist and len(q.split()) >= 8):
             return {"search_query": q}
         try:
             titles = sorted({d["filename"] for d in self.store.list_documents(st.get("workspace_id"))})[:10]
@@ -203,8 +205,20 @@ class RagGraph:
             self._expand(ordered, kinds, hits, st.get("workspace_id"))
         except VectorStoreError:
             pass                                    # l'élargissement est un plus, pas une obligation
+        if self.fabric is not None:
+            workspace_id = st.get("workspace_id")
+            if not workspace_id:
+                return {"hits": [], "refusal": AnswerStatus.NO_CONTEXT.value}
+            approved = {
+                doc_id for doc_id in dict.fromkeys(chunk.doc_id for chunk in ordered)
+                if self.fabric.is_approved(doc_id, workspace_id)
+            }
+            ordered = [chunk for chunk in ordered if chunk.doc_id in approved]
+            hits = [chunk for chunk in hits if chunk.doc_id in approved]
+            if not ordered:
+                return {"hits": [], "refusal": AnswerStatus.NO_CONTEXT.value}
         context, used = build_context(ordered, self.s.max_context_chars)
-        return {"context": context, "used": used, "kinds": kinds}
+        return {"context": context, "used": used, "kinds": kinds, "hits": hits}
 
     def _expand(self, ordered: list[RetrievedChunk], kinds: dict, hits: list[RetrievedChunk], ws: Optional[str]) -> None:
         """Ajoute les passages adjacents des meilleurs résultats et le début des documents les plus pertinents."""
@@ -230,7 +244,7 @@ class RagGraph:
                 ordered.append(c)
 
     def prepare_prompt(self, st: RagState) -> RagState:
-        h = _history_text(st.get("history") or [], self.s.history_turns)
+        h = "" if self.fabric is not None else _history_text(st.get("history") or [], self.s.history_turns)
         hist = f"<historique>\n{h}\n</historique>\n\n" if h else ""
         return {"prompt": f"<contexte>\n{st['context']}\n</contexte>\n\n{hist}Question : {st['query']}"}
 

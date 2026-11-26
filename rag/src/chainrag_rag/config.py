@@ -52,6 +52,7 @@ class Settings:
     ollama_num_ctx: int = 8192
     # Sécurité : documents suspects bloqués tant qu'ils ne sont pas approuvés
     pipeline_version: str = "rag-1.0"
+    fabric_gateway_url: str | None = None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -79,5 +80,6 @@ class Settings:
             ollama_timeout=float(_env("OLLAMA_TIMEOUT", "120")),
             ollama_temperature=float(_env("OLLAMA_TEMPERATURE", "0.1")),
             ollama_num_ctx=int(_env("OLLAMA_NUM_CTX", "8192")),
+            fabric_gateway_url=os.environ.get("FABRIC_GATEWAY_URL") or None,
             pipeline_version=_env("PIPELINE_VERSION", cls.pipeline_version),
         )

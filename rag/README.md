@@ -84,3 +84,15 @@ citées ET réellement récupérées (nom, doc_id, chunk_id, page, extrait, scor
 ## Dépannage macOS
 
 Si `No module named chainrag_rag` apparaît (fichier .pth marqué "hidden" par macOS) : `chflags nohidden .venv/lib/python3.12/site-packages/*.pth`, ou lancer avec `PYTHONPATH=src`.
+
+## Contrôle du statut Fabric avant génération
+
+Pour activer le contrôle, démarrez la passerelle décrite dans [le guide Fabric](../docs/hyperledger-fabric.md) et configurez `FABRIC_GATEWAY_URL=http://127.0.0.1:8001` dans `rag/.env` ou dans le terminal. Les requêtes doivent indiquer un workspace. Les documents indexés doivent avoir le même `doc_id` dans Qdrant et dans Fabric, par exemple via le paramètre `doc_id` de `IngestionPipeline.ingest_bytes`.
+
+Le graphe consulte la passerelle après la recherche et l’ajout des passages voisins. Il ne transmet au modèle que les passages dont le document est `APPROVED` dans le workspace demandé. Un document inconnu ou une erreur HTTP écarte les passages associés. La réécriture par le modèle et l’usage de l’historique sont suspendus dans ce mode pour éviter de réutiliser du contexte non vérifié.
+
+Ce premier raccordement vérifie le statut et le workspace. L’autorisation par utilisateur et les preuves d’intégrité des chunks restent à intégrer.
+
+Le test ci-dessous utilise une passerelle HTTP simulée et un LLM factice.
+
+    python -m pytest -q -k fabric_status

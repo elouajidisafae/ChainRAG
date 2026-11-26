@@ -289,3 +289,43 @@ def test_grouped_citations_are_parsed():
     from chainrag_rag.grounding import extract_citations, strip_citations
     assert extract_citations("a [S3, S10] b [S1] c [S2; S4] d [S3]") == [3, 10, 1, 2, 4]
     assert "[S" not in strip_citations("Texte [S3, S10] fin [S1].")
+
+
+def test_fabric_status_is_checked_again_before_generation(env, monkeypatch):
+    from dataclasses import replace
+
+    import httpx
+
+    settings, embedder, store, pipeline = env
+    doc_id = "DOC_TEST_FABRIC"
+    pipeline.ingest_bytes(CLEAN.encode(), "conges.txt", "ws1", doc_id=doc_id)
+    record = {"doc_id": doc_id, "workspace_id": "ws1", "status": "APPROVED"}
+
+    def gateway(request):
+        assert request.url.path == f"/fabric/documents/{doc_id}"
+        if record["status"] == "UNAVAILABLE":
+            raise httpx.ConnectError("gateway offline", request=request)
+        if record["status"] == "UNKNOWN":
+            return httpx.Response(404)
+        return httpx.Response(200, json=record)
+
+    with httpx.Client(transport=httpx.MockTransport(gateway)) as client:
+        monkeypatch.setattr(httpx, "get", client.get)
+        llm = FakeLLM()
+        graph = RagGraph(replace(settings, fabric_gateway_url="http://localhost:8001"), embedder, store, llm)
+        question = "Combien de jours de congés payés ?"
+        assert graph.ask(question, workspace_id="ws1").status == AnswerStatus.ANSWERED
+        assert graph.ask(question).status == AnswerStatus.NO_CONTEXT
+
+        record["workspace_id"] = "ws2"
+        assert graph.ask(question, workspace_id="ws1").status == AnswerStatus.NO_CONTEXT
+        record["workspace_id"] = "ws1"
+
+        for status in ("PENDING", "REVOKED", "UNKNOWN", "UNAVAILABLE"):
+            record["status"] = status
+            answer = graph.ask(question, workspace_id="ws1", history=[{"role": "assistant", "content": CLEAN}])
+            assert answer.status == AnswerStatus.NO_CONTEXT
+            assert not answer.sources
+            assert not answer.retrieved
+        assert llm.calls == 1
+        assert llm.rewrites == 0
