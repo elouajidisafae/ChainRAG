@@ -422,7 +422,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
           </button>}
           {canUpload && uploadFormOpen && <Documents key={workspace} workspace={workspace} workspaceName={activeWorkspace?.name ?? workspace}
             onUploading={setUploading} onUploaded={() => setDocumentsRevision((value) => value + 1)} />}
-          <DocumentList key={`list-${workspace}`} workspace={workspace} revision={documentsRevision} onBusy={setUploading} />
+          <DocumentList key={`list-${workspace}`} workspace={workspace} canUploadVersion={canUpload} revision={documentsRevision} onBusy={setUploading} />
         </div>
       </main> : <main className="main">
         <header className="topbar">

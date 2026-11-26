@@ -128,6 +128,19 @@ def fetch_document(gateway: httpx.Client, workspace_id: str, doc_id: str) -> dic
     return record
 
 
+def fetch_version(gateway: httpx.Client, workspace_id: str, doc_id: str, version: int) -> dict:
+    fetch_document(gateway, workspace_id, doc_id)
+    response = gateway.get(f"/fabric/documents/{quote(doc_id, safe='')}/versions/{version}")
+    if response.status_code == 404:
+        raise HTTPException(404, "Document version not found.")
+    record = response.raise_for_status().json()
+    if not isinstance(record, dict) or any(record.get(key) != value for key, value in {
+        "doc_id": doc_id, "workspace_id": workspace_id, "version": str(version),
+    }.items()):
+        raise HTTPException(404, "Document version not found.")
+    return record
+
+
 def require_role(gateway: httpx.Client, workspace_id: str, user_id: str, role: str) -> None:
     permission = gateway.get("/fabric/permissions/check", params={
         "workspace_id": workspace_id,
@@ -272,15 +285,25 @@ def create_app() -> FastAPI:
         return conversation
 
     @app.get("/workspaces/{workspace_id}/documents", response_model=list[DocumentListItem])
-    def list_documents(workspace_id: str, user_id: str = Depends(require_user)):
+    def list_documents(workspace_id: str, pending_only: bool = False, user_id: str = Depends(require_user)):
         try:
             with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
-                require_document_role(gateway, workspace_id, user_id, "Document Manager", "Workspace Manager")
+                allowed_roles = ("Workspace Manager",) if pending_only else ("Document Manager", "Workspace Manager")
+                require_document_role(gateway, workspace_id, user_id, *allowed_roles)
                 records = gateway.get("/fabric/documents", params={
                     "workspace_id": workspace_id,
                 }).raise_for_status().json()
-            if not isinstance(records, list):
-                raise ValueError("Invalid document list")
+                if not isinstance(records, list):
+                    raise ValueError("Invalid document list")
+                if pending_only:
+                    staged = []
+                    for current in records:
+                        if current.get("workspace_id") != workspace_id or current.get("status") != "APPROVED":
+                            continue
+                        doc_id = quote(current["doc_id"], safe="")
+                        versions = gateway.get(f"/fabric/documents/{doc_id}/versions").raise_for_status().json()
+                        staged.extend(entry["document"] for entry in versions if not entry["is_current"])
+                    records = [item for item in records + staged if item.get("status") == "PENDING"]
             metadata = history.workspace_uploads(workspace_id) if history is not None else {}
             documents = []
             for record in records:
@@ -294,7 +317,7 @@ def create_app() -> FastAPI:
                     filename=saved.get("filename"), scan_verdict=saved.get("scan_verdict"),
                 ))
             return sorted(documents, key=lambda doc: (doc.created_at, doc.doc_id), reverse=True)
-        except (httpx.HTTPError, ValueError) as exc:
+        except (httpx.HTTPError, ValueError, AttributeError, TypeError, KeyError) as exc:
             raise HTTPException(502, "Could not load documents from Fabric.") from exc
 
     @app.get("/workspaces/{workspace_id}/documents/{doc_id}/versions", response_model=list[DocumentVersionItem])
@@ -327,6 +350,14 @@ def create_app() -> FastAPI:
         status_code=status.HTTP_201_CREATED,
     )
     def import_document(workspace_id: str, file: UploadFile = File(...), user_id: str = Depends(require_user)) -> ImportedDocument:
+        return upload_document(workspace_id, file, user_id)
+
+    @app.post("/workspaces/{workspace_id}/documents/{doc_id}/versions", response_model=ImportedDocument, status_code=201)
+    def upload_version(workspace_id: str, doc_id: str, file: UploadFile = File(...), user_id: str = Depends(require_user)) -> ImportedDocument:
+        with approval_lock:
+            return upload_document(workspace_id, file, user_id, existing_doc_id=doc_id)
+
+    def upload_document(workspace_id: str, file: UploadFile, user_id: str, existing_doc_id: str | None = None) -> ImportedDocument:
         try:
             with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
                 require_document_role(gateway, workspace_id, user_id, "Document Manager")
@@ -334,10 +365,19 @@ def create_app() -> FastAPI:
                 data = file.file.read(MAX_UPLOAD_BYTES + 1)
                 if len(data) > MAX_UPLOAD_BYTES:
                     raise HTTPException(413, "Le fichier dépasse 10 Mio.")
-                doc_id = f"DOC_{uuid4().hex}"
+                doc_id = existing_doc_id if existing_doc_id is not None else f"DOC_{uuid4().hex}"
+                version = 1
+                if existing_doc_id is not None:
+                    current = fetch_document(gateway, workspace_id, doc_id)
+                    if current.get("status") != "APPROVED" or current.get("merkle_format") != FORMAT or not str(current.get("version")).isdecimal():
+                        raise HTTPException(409, "A current approved version with a Merkle manifest is required.")
+                    entries = gateway.get(f"/fabric/documents/{quote(doc_id, safe='')}/versions").raise_for_status().json()
+                    if any(entry["document"]["status"] == "PENDING" for entry in entries):
+                        raise HTTPException(409, "This document already has a pending version.")
+                    version = int(current["version"]) + 1
                 filename = file.filename or ""
                 try:
-                    prepared = preparer.prepare(data, filename, workspace_id, doc_id=doc_id)
+                    prepared = preparer.prepare(data, filename, workspace_id, doc_id=doc_id, version=version)
                 except ExtractionError as exc:
                     raise HTTPException(422, str(exc)) from exc
                 if not prepared.chunks or prepared.report is None:
@@ -356,22 +396,24 @@ def create_app() -> FastAPI:
                 if sha256_hex(stored.content) != prepared.sha256:
                     raise HTTPException(502, "L’empreinte du fichier relu depuis IPFS ne correspond pas.")
 
+                registration = {
+                    "author_id": user_id, "version": str(prepared.version), "ipfs_cid": cid,
+                    "sha256_hash": prepared.sha256, "merkle_root": root, "merkle_format": FORMAT,
+                    "chunk_count": len(prepared.chunks),
+                }
+                if existing_doc_id is None:
+                    result = gateway.post("/fabric/documents/register-with-merkle", json={
+                        **registration, "doc_id": doc_id, "workspace_id": workspace_id,
+                    }).raise_for_status().json()
+                else:
+                    gateway.post(f"/fabric/documents/{quote(doc_id, safe='')}/versions", json=registration).raise_for_status()
+                    result = fetch_version(gateway, workspace_id, doc_id, version)
+                    if result.get("merkle_root") != root:
+                        raise HTTPException(502, "Fabric did not confirm the version manifest.")
+                if not isinstance(result, dict) or result.get("doc_id") != doc_id or result.get("status") != "PENDING":
+                    raise HTTPException(502, "La passerelle n’a pas confirmé l’enregistrement PENDING.")
                 if history is not None:
                     history.save_upload(workspace_id, doc_id, str(prepared.version), prepared.filename, prepared.report.verdict.value)
-
-                registration = gateway.post("/fabric/documents/register-with-merkle", json={
-                    "doc_id": doc_id,
-                    "workspace_id": workspace_id,
-                    "author_id": user_id,
-                    "version": str(prepared.version),
-                    "ipfs_cid": cid,
-                    "sha256_hash": prepared.sha256,
-                    "merkle_root": root,
-                    "merkle_format": FORMAT,
-                    "chunk_count": len(prepared.chunks),
-                }).raise_for_status().json()
-                if not isinstance(registration, dict) or registration.get("doc_id") != doc_id or registration.get("status") != "PENDING":
-                    raise HTTPException(502, "La passerelle n’a pas confirmé l’enregistrement PENDING.")
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "La passerelle Fabric/IPFS n’a pas confirmé l’opération.") from exc
 
@@ -390,13 +432,22 @@ def create_app() -> FastAPI:
 
     @app.post("/workspaces/{workspace_id}/documents/{doc_id}/approve", response_model=ApprovedDocument)
     def approve_document(workspace_id: str, doc_id: str, request: ApprovalRequest, user_id: str = Depends(require_user)) -> ApprovedDocument:
+        return approve_version(workspace_id, doc_id, request, user_id, 1)
+
+    @app.post("/workspaces/{workspace_id}/documents/{doc_id}/versions/{version}/approve", response_model=ApprovedDocument)
+    def activate_version(workspace_id: str, doc_id: str, version: int, request: ApprovalRequest, user_id: str = Depends(require_user)) -> ApprovedDocument:
+        if version <= 1:
+            raise HTTPException(422, "Select a version newer than the first version.")
+        return approve_version(workspace_id, doc_id, request, user_id, version)
+
+    def approve_version(workspace_id: str, doc_id: str, request: ApprovalRequest, user_id: str, version: int) -> ApprovedDocument:
         try:
             with approval_lock, httpx.Client(base_url=gateway_url, timeout=60) as gateway:
                 require_document_role(gateway, workspace_id, user_id, "Workspace Manager")
-                record = fetch_document(gateway, workspace_id, doc_id)
+                record = fetch_document(gateway, workspace_id, doc_id) if version == 1 else fetch_version(gateway, workspace_id, doc_id, version)
                 require_independent_reviewer(record, user_id)
-                if record.get("status") != "PENDING" or record.get("version") != "1":
-                    raise HTTPException(409, "La version 1 doit être en attente de validation.")
+                if record.get("status") != "PENDING" or record.get("version") != str(version):
+                    raise HTTPException(409, "The selected version must be pending.")
                 cid = record.get("ipfs_cid")
                 if not isinstance(cid, str) or not cid or record.get("merkle_format") != FORMAT:
                     raise HTTPException(409, "Le registre ne contient pas de manifeste compatible.")
@@ -405,7 +456,7 @@ def create_app() -> FastAPI:
                 if sha256_hex(stored.content) != record.get("sha256_hash"):
                     raise HTTPException(502, "L’empreinte du fichier relu depuis IPFS ne correspond pas.")
                 try:
-                    prepared = preparer.prepare(stored.content, request.filename, workspace_id, doc_id=doc_id)
+                    prepared = preparer.prepare(stored.content, request.filename, workspace_id, doc_id=doc_id, version=version)
                 except ExtractionError as exc:
                     raise HTTPException(422, str(exc)) from exc
                 if not prepared.chunks:
@@ -427,16 +478,19 @@ def create_app() -> FastAPI:
                 ):
                     raise HTTPException(502, "Qdrant n’a pas confirmé tous les chunks du manifeste.")
 
-                result = gateway.post("/fabric/documents/validate", json={
-                    "doc_id": doc_id,
-                    "validator_id": user_id,
-                    "decision": "APPROVE",
-                    "comment": request.comment,
-                }).raise_for_status().json()
-                confirmed = result.get("document") if isinstance(result, dict) else None
+                decision = {"validator_id": user_id, "comment": request.comment}
+                if version == 1:
+                    result = gateway.post("/fabric/documents/validate", json={
+                        **decision, "doc_id": doc_id, "decision": "APPROVE",
+                    }).raise_for_status().json()
+                    confirmed = result.get("document") if isinstance(result, dict) else None
+                else:
+                    endpoint = f"/fabric/documents/{quote(doc_id, safe='')}/versions/{version}/activate"
+                    gateway.post(endpoint, json=decision).raise_for_status()
+                    confirmed = fetch_document(gateway, workspace_id, doc_id)
                 if not isinstance(confirmed, dict) or any(
                     confirmed.get(key) != value for key, value in {
-                        "doc_id": doc_id, "workspace_id": workspace_id, "version": "1",
+                        "doc_id": doc_id, "workspace_id": workspace_id, "version": str(version),
                         "status": "APPROVED", "merkle_root": root,
                     }.items()
                 ):
@@ -447,16 +501,16 @@ def create_app() -> FastAPI:
             raise HTTPException(502, "La passerelle Fabric/IPFS n’a pas confirmé l’opération.") from exc
 
         return ApprovedDocument(
-            doc_id=doc_id, workspace_id=workspace_id, version=1, status="APPROVED",
+            doc_id=doc_id, workspace_id=workspace_id, version=version, status="APPROVED",
             indexed_chunks=len(stored_chunks),
         )
 
     @app.get("/workspaces/{workspace_id}/documents/{doc_id}/file")
-    def review_file(workspace_id: str, doc_id: str, user_id: str = Depends(require_user)):
+    def review_file(workspace_id: str, doc_id: str, version: int | None = None, user_id: str = Depends(require_user)):
         try:
             with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
                 require_document_role(gateway, workspace_id, user_id, "Workspace Manager")
-                record = fetch_document(gateway, workspace_id, doc_id)
+                record = fetch_document(gateway, workspace_id, doc_id) if version is None else fetch_version(gateway, workspace_id, doc_id, version)
                 cid = record.get("ipfs_cid")
                 if not isinstance(cid, str) or not cid:
                     raise HTTPException(404, "No file is registered for this document.")

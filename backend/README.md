@@ -161,7 +161,7 @@ Restart the Fabric gateway and the application backend, then reload the frontend
 
 ## Document list and first-version review
 
-The **Documents** view lists the current record of each document in the selected workspace. **Review** shows pending first versions to workspace managers. Only a Document Manager can upload. Only a Workspace Manager can decide, and Fabric blocks a decision by the document author. A reviewer can download the SHA-256-verified original, approve it after the existing Qdrant checks, or reject it with a reason. This review queue covers the first version. Pending later versions continue to use the separate version workflow.
+The **Documents** view lists the current record of each document in the selected workspace. **Review** shows pending first versions to workspace managers. Only a Document Manager can upload. Only a Workspace Manager can decide, and Fabric blocks a decision by the document author. A reviewer can download the SHA-256-verified original, approve it after the existing Qdrant checks, or reject it with a reason. The queue distinguishes the first version from later revisions. Later revisions go through activation after indexing and verification. Rejection is currently available for the first version.
 
 Fabric is the source of document status. PostgreSQL retains the filename and scan verdict for new uploads. For an older upload without stored metadata, the list uses the document ID and approval asks for the original filename, including its extension.
 
@@ -187,4 +187,4 @@ cd ~/chainrag/fabric/fabric-samples/test-network
 ./network.sh deployCC -ccn document_registry -ccp ../../../blockchain/chaincodes/document_registry -ccl go -c chainrag-channel -ccv 1.5 -ccs 6
 ```
 
-If the currently committed sequence differs, use that sequence plus one. Then restart the gateway and backend. This screen reads existing versions. Uploading and reviewing later versions from the browser is a separate workflow.
+If the currently committed sequence differs, use that sequence plus one. Then restart the gateway and backend. The browser can stage a new version of an approved document and send it to Review. A different Workspace Manager activates it after the backend checks the file and verifies Qdrant. The 1.5 registry already provides the transactions required for this workflow.

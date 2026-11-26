@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Download, FileText, LoaderCircle } from 'lucide-react';
+import { Documents } from './Documents';
 
 type DocumentRecord = {
   doc_id: string;
@@ -43,12 +44,18 @@ function documentError(status: number) {
   return 'This request failed. Check that ChainRAG and the Fabric gateway are running.';
 }
 
-function VersionHistory({ endpoint, document, revision, onClose }: {
+function VersionHistory({ endpoint, document, revision, workspace, canUploadVersion, onBusy, onClose }: {
   endpoint: string;
   document: DocumentRecord;
   revision: number;
+  workspace: string;
+  canUploadVersion: boolean;
+  onBusy: (busy: boolean) => void;
   onClose: () => void;
 }) {
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [refresh, setRefresh] = useState(0);
   const [versions, setVersions] = useState<DocumentVersion[] | null>(null);
   const [error, setError] = useState('');
 
@@ -69,12 +76,12 @@ function VersionHistory({ endpoint, document, revision, onClose }: {
         if (!controller.signal.aborted) setError(failure.message);
       });
     return () => controller.abort();
-  }, [endpoint, revision]);
+  }, [endpoint, revision, refresh]);
 
   return <section className="review-form version-history" aria-label="Version history">
     <div className="version-heading">
       <div><h3>Version history</h3><p className="source-meta">{document.filename ?? document.doc_id}</p></div>
-      <button type="button" className="outline-button" onClick={onClose}>Close</button>
+      <button type="button" className="outline-button" disabled={uploading} onClick={onClose}>Close</button>
     </div>
     {error ? <p className="error" role="alert">{error}</p>
       : versions === null ? <p className="waiting" role="status"><LoaderCircle size={16} /> Loading versions…</p>
@@ -103,12 +110,23 @@ function VersionHistory({ endpoint, document, revision, onClose }: {
           </details>
         </li>
       ))}</ul>}
+    {canUploadVersion && (uploadOpen || (versions?.some((version) => version.is_current && version.status === 'APPROVED' && version.merkle_root && /^\d+$/.test(version.version)) &&
+      !versions.some((version) => version.status === 'PENDING'))) && (
+      <div className="version-upload">
+        <button type="button" className="outline-button" disabled={uploading} onClick={() => setUploadOpen(!uploadOpen)}>
+          {uploadOpen ? 'Close version upload' : 'New version'}
+        </button>
+        {uploadOpen && <Documents workspace={workspace} workspaceName={document.filename ?? document.doc_id} documentId={document.doc_id}
+          onUploading={(busy) => { setUploading(busy); onBusy(busy); }} onUploaded={() => setRefresh((value) => value + 1)} />}
+      </div>
+    )}
   </section>;
 }
 
-export function DocumentList({ workspace, review = false, userId, revision, onBusy }: {
+export function DocumentList({ workspace, review = false, userId, revision, canUploadVersion = false, onBusy }: {
   workspace: string;
   review?: boolean;
+  canUploadVersion?: boolean;
   userId?: string | null;
   revision: number;
   onBusy: (busy: boolean) => void;
@@ -129,7 +147,7 @@ export function DocumentList({ workspace, review = false, userId, revision, onBu
     const controller = new AbortController();
     setLoading(true);
     setError('');
-    fetch(base, { signal: controller.signal })
+    fetch(review ? `${base}?pending_only=true` : base, { signal: controller.signal })
       .then((response) => {
         if (!response.ok) throw new Error(documentError(response.status));
         return response.json();
@@ -142,7 +160,7 @@ export function DocumentList({ workspace, review = false, userId, revision, onBu
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [base, revision, reload]);
+  }, [base, revision, reload, review]);
 
   function open(document: DocumentRecord) {
     setNotice('');
@@ -161,6 +179,7 @@ export function DocumentList({ workspace, review = false, userId, revision, onBu
       setError('Enter the original file name, including its extension.');
       return;
     }
+    if (action === 'reject' && selected.version !== '1') return;
     if (action === 'reject' && !comment.trim()) {
       setError('Enter a reason for rejecting this document.');
       return;
@@ -169,7 +188,10 @@ export function DocumentList({ workspace, review = false, userId, revision, onBu
     onBusy(true);
     setError('');
     try {
-      const response = await fetch(`${base}/${encodeURIComponent(selected.doc_id)}/${action}`, {
+      const documentPath = `${base}/${encodeURIComponent(selected.doc_id)}`;
+      const endpoint = selected.version === '1' ? `${documentPath}/${action}`
+        : `${documentPath}/versions/${encodeURIComponent(selected.version)}/approve`;
+      const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(action === 'approve'
@@ -179,7 +201,7 @@ export function DocumentList({ workspace, review = false, userId, revision, onBu
       const result = await response.json();
       const expected = action === 'approve' ? 'APPROVED' : 'REJECTED';
       if (result.status !== expected) throw new Error('Fabric did not confirm the decision.');
-      setNotice(action === 'approve' ? 'Document approved.' : 'Document rejected.');
+      setNotice(action === 'reject' ? 'Document rejected.' : selected.version === '1' ? 'Document approved.' : 'Version activated.');
       setSelected(null);
       setReload((value) => value + 1);
     } catch (failure) {
@@ -190,7 +212,7 @@ export function DocumentList({ workspace, review = false, userId, revision, onBu
     }
   }
 
-  const visible = review ? documents.filter((item) => item.status === 'PENDING' && item.version === '1') : documents;
+  const visible = review ? documents.filter((item) => item.status === 'PENDING') : documents;
 
   return (
     <section className="upload-card document-list" aria-label={review ? 'Review queue' : 'Workspace documents'}>
@@ -204,7 +226,7 @@ export function DocumentList({ workspace, review = false, userId, revision, onBu
       {!loading && !error && visible.length === 0 && <p className="list-empty">{review ? 'No documents are waiting for review.' : 'No documents in this workspace yet.'}</p>}
       {!loading && visible.length > 0 && <ul className="document-rows">
         {visible.map((document) => (
-          <li className="document-row" key={document.doc_id}>
+          <li className="document-row" key={`${document.doc_id}-${document.version}`}>
             <div><strong>{document.filename ?? document.doc_id}</strong>
               <p className="source-meta">Version {document.version} · {scanLabels[document.scan_verdict ?? ''] ?? 'Scan verdict unavailable'}</p></div>
             <span className={document.status === 'PENDING' ? 'pending-badge' : 'document-status'}>
@@ -219,10 +241,11 @@ export function DocumentList({ workspace, review = false, userId, revision, onBu
         ))}
       </ul>}
       {viewed && <VersionHistory key={viewed.doc_id} document={viewed} revision={revision}
+        workspace={workspace} canUploadVersion={canUploadVersion} onBusy={onBusy}
         endpoint={`${base}/${encodeURIComponent(viewed.doc_id)}/versions`} onClose={() => setViewed(null)} />}
       {selected && <form className="upload-form review-form" onSubmit={decide}>
-        <h3>{selected.filename ?? selected.doc_id}</h3>
-        <a className="review-download" href={`${base}/${encodeURIComponent(selected.doc_id)}/file`} download><Download size={15} /> Download verified file</a>
+        <h3>{selected.filename ?? selected.doc_id} · Version {selected.version}</h3>
+        <a className="review-download" href={`${base}/${encodeURIComponent(selected.doc_id)}/file${selected.version === '1' ? '' : `?version=${encodeURIComponent(selected.version)}`}`} download><Download size={15} /> Download verified file</a>
         {!selected.filename && <label>Original file name
           <input value={filename} onChange={(event) => setFilename(event.target.value)} maxLength={255}
             disabled={pending} placeholder="example.txt" />
@@ -230,8 +253,8 @@ export function DocumentList({ workspace, review = false, userId, revision, onBu
         <label>Review comment<textarea value={comment} onChange={(event) => setComment(event.target.value)}
           maxLength={1000} rows={3} disabled={pending} /></label>
         <div className="review-actions">
-          <button className="upload-submit" value="approve" type="submit" disabled={pending}>{pending ? 'Saving…' : 'Approve document'}</button>
-          <button className="outline-button" value="reject" type="submit" disabled={pending}>Reject document</button>
+          <button className="upload-submit" value="approve" type="submit" disabled={pending}>{pending ? 'Saving…' : selected.version === '1' ? 'Approve document' : 'Approve and activate'}</button>
+          {selected.version === '1' && <button className="outline-button" value="reject" type="submit" disabled={pending}>Reject document</button>}
           <button className="outline-button" type="button" disabled={pending} onClick={() => { setSelected(null); setError(''); }}>Cancel</button>
         </div>
       </form>}

@@ -326,3 +326,6 @@ h1, h2, h3, p { margin: 0; }
 .version-comment { margin-top: 7px; overflow-wrap: anywhere; }
 .version-evidence { display: grid; gap: 9px; margin: 10px 0 0; }
 .version-evidence dd { margin: 3px 0 0; color: #d7e2e8; overflow-wrap: anywhere; }
+
+.version-upload { display: grid; gap: 12px; margin-top: 14px; }
+.version-upload > button { justify-self: start; }

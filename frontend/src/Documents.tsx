@@ -20,15 +20,17 @@ const verdictLabels: Record<string, string> = {
 function uploadError(status: number) {
   if (status === 401) return 'Your session has expired. Reload the page to sign in again.';
   if (status === 403) return 'You do not have permission to upload to this workspace.';
+  if (status === 409) return 'This document needs an approved version and can have only one pending upload.';
   if (status === 413) return 'The file exceeds the 10 MiB limit.';
   if (status === 422) return 'The file could not be read. Check its format and make sure it contains extractable text.';
   if (status === 502 || status === 503) return 'The document could not be registered. Check that the backend, Fabric gateway, and IPFS are running.';
   return 'The upload failed. Try again.';
 }
 
-export function Documents({ workspace, workspaceName, onUploading, onUploaded }: {
+export function Documents({ workspace, workspaceName, documentId, onUploading, onUploaded }: {
   workspace: string;
   workspaceName: string;
+  documentId?: string;
   onUploading: (pending: boolean) => void;
   onUploaded: () => void;
 }) {
@@ -57,7 +59,9 @@ export function Documents({ workspace, workspaceName, onUploading, onUploaded }:
     setPending(true);
     onUploading(true);
     try {
-      const response = await fetch(`/api/workspaces/${encodeURIComponent(workspace)}/documents`, { method: 'POST', body });
+      const base = `/api/workspaces/${encodeURIComponent(workspace)}/documents`;
+      const endpoint = documentId ? `${base}/${encodeURIComponent(documentId)}/versions` : base;
+      const response = await fetch(endpoint, { method: 'POST', body });
       if (!response.ok) {
         setError(uploadError(response.status));
         return;
@@ -81,11 +85,11 @@ export function Documents({ workspace, workspaceName, onUploading, onUploaded }:
   }
 
   return (
-    <section className="document-upload" aria-labelledby="upload-heading">
+    <section className="document-upload" aria-labelledby={`${inputId}-heading`}>
       <div className="upload-card">
         <div className="upload-heading">
           <span className="source-icon"><Upload size={19} /></span>
-          <div><h2 id="upload-heading">Upload a document</h2><p>{workspaceName}</p></div>
+          <div><h2 id={`${inputId}-heading`}>{documentId ? 'Upload a new version' : 'Upload a document'}</h2><p>{workspaceName}</p></div>
         </div>
         <form className="upload-form" onSubmit={upload}>
           <div className="file-control">
@@ -97,7 +101,7 @@ export function Documents({ workspace, workspaceName, onUploading, onUploaded }:
           <p id={`${inputId}-hint`}>PDF, DOCX, TXT, or Markdown. Maximum size: 10 MiB.</p>
           {error && <p role="alert" className="error">{error}</p>}
           <button className="upload-submit" type="submit" disabled={!file || pending}>
-            {pending ? <><LoaderCircle size={17} /> Verifying and uploading…</> : <><Upload size={17} /> Upload document</>}
+            {pending ? <><LoaderCircle size={17} /> Verifying and uploading…</> : <><Upload size={17} /> {documentId ? 'Upload version' : 'Upload document'}</>}
           </button>
         </form>
       </div>

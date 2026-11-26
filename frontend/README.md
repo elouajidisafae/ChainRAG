@@ -25,3 +25,9 @@ Build with `npm run build`. The preview server also uses the API proxy. A deploy
 In signed-in mode, select a workspace where you are a Document Manager and open **Documents**. Select **New upload** above the document list, then choose a PDF, DOCX, TXT or Markdown file up to 10 MiB and select **Upload document**. The backend verifies your role and the file returned by IPFS before registering it in Fabric. A successful upload displays the document ID, scan verdict, version and **Pending review** status. The workspace list shows the status recorded in Fabric. Workspace managers can open **Review** for documents submitted by another user to download a verified original, approve a pending first version or reject it with a reason. Older uploads may require the original filename for approval. See the [backend guide](../backend/README.md#document-list-and-first-version-review) for the Fabric upgrade.
 
 Select **Versions** next to a document to inspect its current and historical versions. Expand **Ledger details** to see the recorded proofs. Review permissions and the upload workflow still apply separately.
+
+### Upload and activate a later version
+
+Sign in as a **Document Manager**, open **Documents**, choose a workspace and open **Versions** on an approved document. Select **New version**, choose the revised file, and select **Upload version**. The old version remains **Active in chat** while the new one is **Pending review**.
+
+Sign in as a different **Workspace Manager**, open **Review**, choose the same workspace, and open the pending version. Use **Download verified file** to inspect the submitted revision and select **Approve and activate**. The backend verifies IPFS and the indexed chunks before Fabric switches the active version. Open **Versions** again to see the new version **Active in chat** and the previous version **Superseded**. Rejection of later versions is a separate workflow.
