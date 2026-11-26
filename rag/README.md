@@ -118,6 +118,6 @@ Le mode Fabric écarte les documents historiques enregistrés sans racine et les
 Pour mettre à jour un réseau de test où `document_registry` est déjà déployé en version 1.1, séquence 2, exécuter depuis le réseau existant, avec les pairs et l’orderer démarrés :
 
     cd ~/chainrag/fabric/fabric-samples/test-network
-    ./network.sh deployCC -ccn document_registry -ccp ../../../chaincodes/document_registry -ccl go -c chainrag-channel -ccv 1.2 -ccs 3
+    ./network.sh deployCC -ccn document_registry -ccp ../../../blockchain/chaincodes/document_registry -ccl go -c chainrag-channel -ccv 1.2 -ccs 3
 
 Redémarrer ensuite la passerelle Python. Le scénario `python scripts/test_rag_fabric_reel.py` vérifie l’autorisation, le rejet d’un chunk altéré alors que le document est approuvé, le passage de V1 à V2, puis la révocation.

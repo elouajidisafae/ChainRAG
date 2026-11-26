@@ -15,13 +15,13 @@ Le script [up.sh](../up.sh) démarre le nœud IPFS Kubo avec Docker Compose, pui
 | Passerelle web IPFS | `localhost:8080` par défaut | Point d’accès HTTP distinct de l’API RPC. |
 | Passerelle ChainRAG | `127.0.0.1:8001` au lancement ci-dessous | API HTTP qui appelle les clients Python Fabric et IPFS. |
 
-L’option `-ca` de Fabric génère les identités et certificats du réseau de test via Fabric CA. Le [client Fabric](../sdk_membre3/fabric_client.py) configure les certificats TLS et le MSP administrateur d’Org1 avant de lancer le binaire `peer`. Une lecture (`peer chaincode query`) consulte l’état du registre via Org1. Une écriture (`peer chaincode invoke`) envoie la proposition aux deux pairs, passe par l’orderer et attend les événements de validation avec `--waitForEvent`.
+L’option `-ca` de Fabric génère les identités et certificats du réseau de test via Fabric CA. Le [client Fabric](../blockchain/gateway/fabric_client.py) configure les certificats TLS et le MSP administrateur d’Org1 avant de lancer le binaire `peer`. Une lecture (`peer chaincode query`) consulte l’état du registre via Org1. Une écriture (`peer chaincode invoke`) envoie la proposition aux deux pairs, passe par l’orderer et attend les événements de validation avec `--waitForEvent`.
 
 ## Contrats et données
 
 ### Registre documentaire
 
-Le [chaincode documentaire](../chaincodes/document_registry/document_registry.go) utilise `doc_id` comme clé du registre. Il stocke notamment `workspace_id`, `version`, `sha256_hash`, `ipfs_cid`, `author_id` et `status`. Les informations de validation comprennent l’identifiant déclaré du validateur, la date et le commentaire.
+Le [chaincode documentaire](../blockchain/chaincodes/document_registry/document_registry.go) utilise `doc_id` comme clé du registre. Il stocke notamment `workspace_id`, `version`, `sha256_hash`, `ipfs_cid`, `author_id` et `status`. Les informations de validation comprennent l’identifiant déclaré du validateur, la date et le commentaire.
 
 | Transaction | Comportement |
 | --- | --- |
@@ -36,13 +36,13 @@ Le champ `version` est une métadonnée de l’entrée. Pour rattacher plusieurs
 
 ### Workspaces et membres
 
-Le [chaincode de gouvernance](../chaincodes/workspace_governance/workspace_governance.go) stocke les espaces sous `WORKSPACE_<workspace_id>` et les adhésions sous `MEMBER_<workspace_id>_<user_id>`. La création d’un espace attribue le rôle `Workspace Manager` à son propriétaire. Les opérations d’adhésion activent ou révoquent un membre dans cet espace.
+Le [chaincode de gouvernance](../blockchain/chaincodes/workspace_governance/workspace_governance.go) stocke les espaces sous `WORKSPACE_<workspace_id>` et les adhésions sous `MEMBER_<workspace_id>_<user_id>`. La création d’un espace attribue le rôle `Workspace Manager` à son propriétaire. Les opérations d’adhésion activent ou révoquent un membre dans cet espace.
 
 `CheckPermission` exige un membre actif. Un `System Administrator` ou un `Workspace Manager` actif dans cet espace passe le contrôle. Pour les autres membres actifs, le rôle doit correspondre à celui demandé. Le chaincode documentaire n’appelle pas automatiquement ce contrôle.
 
 ## Parcours d’un fichier via la passerelle
 
-1. Envoyer le fichier en multipart à `POST /ipfs/upload`. Le [client IPFS](../sdk_membre3/ipfs_client.py) l’ajoute au nœud Kubo. La réponse de la [passerelle](../sdk_membre3/gateway_api.py) contient le CID retourné par Kubo et le SHA-256 calculé sur les octets du fichier.
+1. Envoyer le fichier en multipart à `POST /ipfs/upload`. Le [client IPFS](../blockchain/gateway/ipfs_client.py) l’ajoute au nœud Kubo. La réponse de la [passerelle](../blockchain/gateway/gateway_api.py) contient le CID retourné par Kubo et le SHA-256 calculé sur les octets du fichier.
 2. Appeler `POST /fabric/documents/register` avec `doc_id`, `sha256_hash`, `ipfs_cid`, `workspace_id`, `author_id` et, si nécessaire, `version`. Fabric crée l’entrée `PENDING`. Le téléchargement IPFS et l’écriture Fabric sont deux opérations séparées. En cas d’échec après l’envoi du fichier, le backend doit pouvoir reprendre l’enregistrement.
 3. Appeler `POST /fabric/documents/validate` avec `doc_id`, `validator_id`, `decision` et `comment`. Pour une révocation, appeler `POST /fabric/documents/revoke` avec `doc_id`, `user_id` et `reason`.
 4. Lire l’état courant via `GET /fabric/documents/{doc_id}` ou l’historique via `GET /fabric/documents/{doc_id}/history`. Pour vérifier les octets, récupérer le fichier avec `GET /ipfs/download/{cid}`, recalculer son SHA-256 et le comparer à celui du registre.
@@ -51,11 +51,11 @@ La passerelle expose aussi `POST /fabric/workspaces`, `POST /fabric/members` et 
 
 ## Audit via Org2
 
-Le [script d’audit](../audit_org2/audit_verifier.py) interroge directement le pair Org2 avec le MSP administrateur de test d’Org2. Il lit l’état courant et l’historique, récupère le fichier depuis IPFS ou depuis un chemin fourni par l’auditeur, recalcule le SHA-256 et affiche la conformité de l’empreinte et du statut. Cette vérification utilise le pair Org2 local sans passer par la passerelle FastAPI.
+Le [script d’audit](../audit/org2/audit_verifier.py) interroge directement le pair Org2 avec le MSP administrateur de test d’Org2. Il lit l’état courant et l’historique, récupère le fichier depuis IPFS ou depuis un chemin fourni par l’auditeur, recalcule le SHA-256 et affiche la conformité de l’empreinte et du statut. Cette vérification utilise le pair Org2 local sans passer par la passerelle FastAPI.
 
 ## Démarrage et vérification sous WSL2
 
-Avec Docker Desktop et son intégration WSL actives, placer le dépôt dans `~/chainrag` dans Ubuntu. Le client Fabric, l’audit et [down.sh](../down.sh) utilisent ce chemin. Les commandes ci-dessous se lancent dans Ubuntu.
+Avec Docker Desktop et son intégration WSL actives, placer le dépôt dans `~/chainrag` dans Ubuntu. Le client Fabric, l’audit et [down.sh](../down.sh) trouvent le réseau local dans `fabric/`, à la racine du dépôt. Les commandes ci-dessous se lancent dans Ubuntu.
 
 ```bash
 cd ~/chainrag
@@ -63,26 +63,26 @@ bash up.sh
 docker ps
 ```
 
-Attendre le message `Reseau ChainRAG pret.`. Si le port hôte 8080 est occupé, adapter localement le mappage `8080:8080` en `8081:8080` dans [le fichier Compose IPFS](../ipfs/docker-compose.yml), puis relancer. Le client IPFS utilise toujours le port 5001.
+Attendre le message `Reseau ChainRAG pret.`. Si le port hôte 8080 est occupé, adapter localement le mappage `8080:8080` en `8081:8080` dans [le fichier Compose IPFS](../infra/ipfs/docker-compose.yml), puis relancer. Le client IPFS utilise toujours le port 5001.
 
 ```bash
-cd ~/chainrag/sdk_membre3
+cd ~/chainrag/blockchain/gateway
 python3 -m venv venv
 source venv/bin/activate
 python -m pip install requests fastapi uvicorn python-multipart
 python test_sdk.py
 ```
 
-Le [test SDK](../sdk_membre3/test_sdk.py) vérifie l’empreinte du fichier relu depuis IPFS, enregistre puis approuve un document et lit son historique. Il affiche aussi le résultat du contrôle de rôle. Ce résultat peut être `False` sur un réseau neuf, car le script ne crée pas l’adhésion de test.
+Le [test SDK](../blockchain/gateway/test_sdk.py) vérifie l’empreinte du fichier relu depuis IPFS, enregistre puis approuve un document et lit son historique. Il affiche aussi le résultat du contrôle de rôle. Ce résultat peut être `False` sur un réseau neuf, car le script ne crée pas l’adhésion de test.
 
 ```bash
 python -m uvicorn gateway_api:app --host 127.0.0.1 --port 8001
 ```
 
-Consulter `http://localhost:8001/docs` pour les schémas des requêtes. Pour rejouer l’audit dans un autre terminal, revenir dans `~/chainrag/sdk_membre3`, activer le même environnement virtuel et remplacer `DOC_TEST_...` par l’identifiant affiché par le test.
+Consulter `http://localhost:8001/docs` pour les schémas des requêtes. Pour rejouer l’audit dans un autre terminal, revenir dans `~/chainrag/blockchain/gateway`, activer le même environnement virtuel et remplacer `DOC_TEST_...` par l’identifiant affiché par le test.
 
 ```bash
-python ../audit_org2/audit_verifier.py DOC_TEST_...
+python ../../audit/org2/audit_verifier.py DOC_TEST_...
 ```
 
 ## Raccordement au RAG

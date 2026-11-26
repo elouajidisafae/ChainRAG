@@ -1,33 +1,32 @@
-# ChainRAG - Infrastructure Blockchain & IPFS
+# ChainRAG
 
-Ce depot contient l'infrastructure de confiance du projet ChainRAG (Hyperledger Fabric 2.5 + IPFS Kubo), les smart contracts Go, le client Python pour le backend FastAPI et le script d'audit externe pour Org2.
+ChainRAG associe un RAG documentaire à Hyperledger Fabric et IPFS. Fabric décide quels documents et quelles versions peuvent alimenter une réponse. IPFS conserve les fichiers et le RAG vérifie les preuves Merkle des chunks retrouvés dans Qdrant.
 
-## Structure du projet
+## Structure
 
-- ipfs/ : Configuration Docker Compose du noeud IPFS Kubo.
-- chaincodes/document_registry/ : Smart contract Go de gestion du cycle de vie documentaire (PENDING, APPROVED, REJECTED, REVOKED) et verification d'integrite SHA-256.
-- chaincodes/workspace_governance/ : Smart contract Go de gestion des espaces de travail et des permissions RBAC.
-- sdk_membre3/ : Client Python (ipfs_client.py, fabric_client.py) et API passerelle (gateway_api.py).
-- audit_org2/ : Script CLI d'audit independant (audit_verifier.py) connecte au pair peer0.org2.example.com:9051.
-- up.sh / down.sh : Scripts de demarrage et d'arret du reseau complet.
+| Dossier | Contenu |
+| --- | --- |
+| [blockchain/chaincodes/](blockchain/chaincodes) | Contrats Go du registre documentaire et de la gouvernance des workspaces. |
+| [blockchain/gateway/](blockchain/gateway) | Passerelle FastAPI et clients Fabric et IPFS. |
+| [infra/ipfs/](infra/ipfs) | Configuration Docker Compose du nœud Kubo. |
+| [rag/](rag) | Pipeline RAG, tests et démonstration sur le réseau réel. |
+| [audit/org2/](audit/org2) | Vérificateur CLI pour lire le registre via le pair Org2. |
+| [docs/](docs) | Documentation de l’architecture et du démarrage. |
 
-## Demarrage
+Le dossier local `fabric/` contient les binaires et les fichiers générés du réseau de test. Il reste à la racine du dépôt. Les scripts IPFS gardent le nom de projet Compose `ipfs` pour retrouver les volumes existants.
 
-1. Lancer le reseau (IPFS + Fabric + Canal chainrag-channel + Deploiement des 2 chaincodes) :
+## Démarrage local
 
-    ./up.sh
+Pour une première installation, lancer `bash up.sh` à la racine. Pour un réseau déjà initialisé, redémarrer ses conteneurs existants afin de réutiliser le canal et les volumes.
 
-2. Tester le client Python :
+Créer l’environnement de la passerelle, puis lancer le serveur interne.
 
-    cd sdk_membre3
-    source venv/bin/activate
-    python3 test_sdk.py
+```bash
+cd blockchain/gateway
+python3 -m venv venv
+source venv/bin/activate
+python -m pip install requests fastapi uvicorn python-multipart
+python -m uvicorn gateway_api:app --host 127.0.0.1 --port 8001
+```
 
-3. Lancer la passerelle HTTP pour le backend (port 8001) :
-
-    uvicorn gateway_api:app --host 0.0.0.0 --port 8001
-
-4. Executer un audit independant via Org2 :
-
-    python3 ../audit_org2/audit_verifier.py DOC_TEST_1795374659
-    python3 ../audit_org2/audit_verifier.py DOC_TEST_1795374659 --file /tmp/faux_contrat.txt
+Le [guide Fabric et IPFS](docs/hyperledger-fabric.md) détaille le réseau, le test SDK et l’audit. Le [guide RAG](rag/README.md) explique l’installation du module et la démonstration intégrée.

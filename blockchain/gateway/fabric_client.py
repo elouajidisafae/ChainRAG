@@ -3,7 +3,7 @@ import os
 import subprocess
 from pathlib import Path
 
-NETWORK_DIR = Path.home() / "chainrag" / "fabric" / "fabric-samples" / "test-network"
+NETWORK_DIR = Path(__file__).resolve().parents[2] / "fabric" / "fabric-samples" / "test-network"
 BIN_DIR = NETWORK_DIR.parent / "bin"
 CONFIG_DIR = NETWORK_DIR.parent / "config"
 CHANNEL = "chainrag-channel"

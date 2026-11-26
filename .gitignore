@@ -1,6 +1,7 @@
-fabric/
-chaincodes/*/vendor/
-sdk_membre3/venv/
+/fabric/
+/blockchain/chaincodes/*/vendor/
+/blockchain/gateway/venv/
+/sdk_membre3/venv/
 **/__pycache__/
 *.pyc
 *.tar.gz

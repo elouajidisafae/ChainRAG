@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 set -e
 
+ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
 echo "Arret du reseau Fabric..."
-cd ~/chainrag/fabric/fabric-samples/test-network
+cd "$ROOT_DIR/fabric/fabric-samples/test-network"
 ./network.sh down
 
 echo "Arret du conteneur IPFS..."
-cd ~/chainrag/ipfs
-docker compose down
+cd "$ROOT_DIR/infra/ipfs"
+docker compose -p ipfs down
 
 echo "Services arretes."

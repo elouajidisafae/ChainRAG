@@ -4,8 +4,8 @@ set -e
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 echo "[1/5] Demarrage IPFS..."
-cd "$ROOT_DIR/ipfs"
-docker compose up -d
+cd "$ROOT_DIR/infra/ipfs"
+docker compose -p ipfs up -d
 
 if [ ! -d "$ROOT_DIR/fabric/fabric-samples/test-network" ]; then
     echo "[2/5] Telechargement des binaires et images Docker Hyperledger Fabric 2.5.15..."
@@ -23,9 +23,9 @@ cd "$ROOT_DIR/fabric/fabric-samples/test-network"
 ./network.sh up createChannel -c chainrag-channel -ca
 
 echo "[4/5] Deploiement document_registry..."
-./network.sh deployCC -ccn document_registry -ccp ../../../chaincodes/document_registry -ccl go -c chainrag-channel
+./network.sh deployCC -ccn document_registry -ccp ../../../blockchain/chaincodes/document_registry -ccl go -c chainrag-channel
 
 echo "[5/5] Deploiement workspace_governance..."
-./network.sh deployCC -ccn workspace_governance -ccp ../../../chaincodes/workspace_governance -ccl go -c chainrag-channel
+./network.sh deployCC -ccn workspace_governance -ccp ../../../blockchain/chaincodes/workspace_governance -ccl go -c chainrag-channel
 
 echo "Reseau ChainRAG pret."
