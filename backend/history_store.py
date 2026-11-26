@@ -1,0 +1,141 @@
+"""Private conversations and expiring sessions in PostgreSQL."""
+import hashlib
+import hmac
+import secrets
+from uuid import UUID, uuid4
+
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS chat_users (
+    user_id text PRIMARY KEY,
+    password_hash text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chat_sessions (
+    token_hash text PRIMARY KEY,
+    user_id text NOT NULL REFERENCES chat_users(user_id) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS conversations (
+    id uuid PRIMARY KEY,
+    owner_user_id text NOT NULL REFERENCES chat_users(user_id),
+    workspace_id text NOT NULL,
+    title text NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS conversations_by_owner
+    ON conversations (owner_user_id, workspace_id, updated_at DESC);
+CREATE TABLE IF NOT EXISTS conversation_turns (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    question text NOT NULL,
+    response jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS conversation_turns_by_conversation
+    ON conversation_turns (conversation_id, id);
+"""
+
+
+def password_digest(password: str, salt: bytes) -> str:
+    return hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=1, maxmem=64 * 1024**2).hex()
+
+
+def token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+class HistoryStore:
+    def __init__(self, dsn: str):
+        self.dsn = dsn
+
+    def connect(self):
+        return psycopg.connect(self.dsn, row_factory=dict_row, connect_timeout=5)
+
+    def initialize(self):
+        with self.connect() as db:
+            db.execute("SELECT pg_advisory_xact_lock(493872604)")
+            db.execute(SCHEMA)
+
+    def set_password(self, user_id: str, password: str):
+        salt = secrets.token_bytes(16)
+        with self.connect() as db:
+            db.execute("""
+                INSERT INTO chat_users (user_id, password_hash) VALUES (%s, %s)
+                ON CONFLICT (user_id) DO UPDATE SET password_hash = EXCLUDED.password_hash
+            """, (user_id, f"{salt.hex()}:{password_digest(password, salt)}"))
+            db.execute("DELETE FROM chat_sessions WHERE user_id = %s", (user_id,))
+
+    def login(self, user_id: str, password: str) -> str | None:
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT password_hash FROM chat_users WHERE user_id = %s FOR SHARE", (user_id,)
+            ).fetchone()
+            salt, expected = row["password_hash"].split(":") if row else ("00" * 16, "00" * 64)
+            valid = hmac.compare_digest(password_digest(password, bytes.fromhex(salt)), expected)
+            if not row or not valid:
+                return None
+            token = secrets.token_urlsafe(32)
+            db.execute("DELETE FROM chat_sessions WHERE user_id = %s AND expires_at <= now()", (user_id,))
+            db.execute("""
+                INSERT INTO chat_sessions VALUES (%s, %s, now() + interval '12 hours')
+            """, (token_digest(token), user_id))
+            return token
+
+    def get_user(self, token: str | None) -> str | None:
+        if not token:
+            return None
+        with self.connect() as db:
+            row = db.execute("""
+                SELECT user_id FROM chat_sessions WHERE token_hash = %s AND expires_at > now()
+            """, (token_digest(token),)).fetchone()
+        return row["user_id"] if row else None
+
+    def logout(self, token: str | None):
+        if token:
+            with self.connect() as db:
+                db.execute("DELETE FROM chat_sessions WHERE token_hash = %s", (token_digest(token),))
+
+    def list_conversations(self, user_id: str, workspace_id: str) -> list[dict]:
+        with self.connect() as db:
+            return db.execute("""
+                SELECT id, title FROM conversations
+                WHERE owner_user_id = %s AND workspace_id = %s
+                ORDER BY updated_at DESC, id DESC
+            """, (user_id, workspace_id)).fetchall()
+
+    def owns_conversation(self, user_id: str, workspace_id: str, conversation_id: UUID) -> bool:
+        with self.connect() as db:
+            return db.execute("""
+                SELECT 1 FROM conversations WHERE owner_user_id = %s AND workspace_id = %s AND id = %s
+            """, (user_id, workspace_id, conversation_id)).fetchone() is not None
+
+    def get_conversation(self, user_id: str, workspace_id: str, conversation_id: UUID) -> dict | None:
+        with self.connect() as db:
+            return db.execute("""
+                SELECT c.id, c.title, COALESCE(jsonb_agg(
+                    jsonb_build_object('id', t.id, 'question', t.question, 'answer', t.response) ORDER BY t.id
+                ) FILTER (WHERE t.id IS NOT NULL), '[]'::jsonb) AS turns
+                FROM conversations c LEFT JOIN conversation_turns t ON t.conversation_id = c.id
+                WHERE c.owner_user_id = %s AND c.workspace_id = %s AND c.id = %s
+                GROUP BY c.id, c.title
+            """, (user_id, workspace_id, conversation_id)).fetchone()
+
+    def append(self, user_id: str, workspace_id: str, conversation_id: UUID | None, question: str, response: dict) -> UUID | None:
+        with self.connect() as db:
+            if conversation_id is None:
+                conversation_id = uuid4()
+                db.execute("""
+                    INSERT INTO conversations (id, owner_user_id, workspace_id, title)
+                    VALUES (%s, %s, %s, %s)
+                """, (conversation_id, user_id, workspace_id, question[:100]))
+            elif not db.execute("""
+                UPDATE conversations SET updated_at = now()
+                WHERE id = %s AND owner_user_id = %s AND workspace_id = %s RETURNING id
+            """, (conversation_id, user_id, workspace_id)).fetchone():
+                return None
+            db.execute("""
+                INSERT INTO conversation_turns (conversation_id, question, response) VALUES (%s, %s, %s)
+            """, (conversation_id, question, Jsonb(response)))
+            return conversation_id

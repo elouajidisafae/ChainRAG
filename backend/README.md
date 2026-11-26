@@ -98,3 +98,42 @@ curl -fsS http://127.0.0.1:8002/workspaces/WS_IMPORT_DEMO/documents/DOC_ID/revok
 ```
 
 Si le workspace contient uniquement ce document, la question suivante renvoie `NO_CONTEXT` et une liste de sources vide. La révocation est enregistrée dans Fabric et les chunks restent dans Qdrant.
+
+## Private chat history with PostgreSQL
+
+PostgreSQL stores accounts, expiring sessions and conversations. Fabric continues to decide workspace access. The API uses the account from the session, and checks both ownership and workspace access on every history operation. Saved responses are checked again when opened. If a source document has since been revoked, superseded or become unverifiable, the answer and source excerpts are hidden. Document metadata remains in Fabric; chat content stays in PostgreSQL.
+
+### Local setup
+
+Keep Fabric, IPFS, the gateway and Ollama running. Stop the old backend on port 8002. From the repository root in Ubuntu:
+
+```bash
+source rag/.venv/bin/activate
+python -m pip install -r backend/requirements-history.txt
+
+read -rsp 'PostgreSQL password: ' POSTGRES_PASSWORD
+printf '\n'
+export POSTGRES_PASSWORD
+docker compose -f infra/postgres/docker-compose.yml up -d --wait
+
+export PGPASSWORD="$POSTGRES_PASSWORD"
+export CHAINRAG_DATABASE_URL='postgresql://chainrag@127.0.0.1:5433/chainrag'
+python -m backend.create_chat_user import_demo
+```
+
+Choose a PostgreSQL password when prompted for the first setup. Use that same password when restarting with the existing volume. The account command prompts for a separate sign-in password. Its argument must match the user ID used in Fabric. The command creates or resets a local account and invalidates its previous sessions.
+
+Start the backend with your existing RAG settings. The following example reuses the approval demo collection:
+
+```bash
+CHAINRAG_DEMO_EMBEDDINGS=1 QDRANT_PATH=rag/storage/approval-demo \
+  QDRANT_COLLECTION=approval_demo OLLAMA_MODEL=qwen2.5:7b-instruct \
+  OLLAMA_NUM_CTX=2048 OLLAMA_TIMEOUT=600 \
+  python -m uvicorn backend.app:create_app --factory --host 127.0.0.1 --port 8002
+```
+
+Start the frontend in another terminal and sign in with `import_demo`. Send a question, select **New chat**, then reopen the conversation. Reload the page and confirm the conversation is still in the sidebar. Requests use the Vite proxy, which preserves the same browser origin. This local setup is intended for loopback. For HTTPS, put the frontend and backend behind a same-origin reverse proxy that preserves the host and set `CHAINRAG_SECURE_COOKIE=1`.
+
+To check isolation manually, grant another Fabric user the `End User` role in `WS_IMPORT_DEMO`, then create a backend account with that exact ID using the same command. Sign in with the second account in a separate browser profile or private window. The first account’s conversations must be absent even though both users can ask questions in this workspace.
+
+With `CHAINRAG_DATABASE_URL` set, the backend requires a session for workspace operations. Without it, the existing single-user demo remains available and chat stays in browser memory. The low-level Fabric/IPFS gateway is a development service and should stay internal.

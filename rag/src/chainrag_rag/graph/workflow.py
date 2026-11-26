@@ -88,6 +88,7 @@ class RagAnswer:
     latency_s: float = 0.0
     groundedness: Optional[float] = None
     search_query: Optional[str] = None
+    context_documents: list[tuple[str, int]] = field(default_factory=list)
 
 
 class RagState(TypedDict, total=False):
@@ -304,7 +305,8 @@ class RagGraph:
                           _excerpt(used[n - 1].text), round(used[n - 1].score, 4), used[n - 1].version,
                           kinds.get(used[n - 1].chunk_id, "match")) for n in cited]
         return {"result": RagAnswer(AnswerStatus.ANSWERED, raw, sources, hits, latency_s=lat(), search_query=sq,
-                                    groundedness=round(groundedness(raw, st["context"]), 3))}
+                                    groundedness=round(groundedness(raw, st["context"]), 3),
+                                    context_documents=list(dict.fromkeys((chunk.doc_id, chunk.version) for chunk in used)))}
 
     # ---------- routage conditionnel ----------
     @staticmethod

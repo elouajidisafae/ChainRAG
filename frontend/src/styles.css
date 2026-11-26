@@ -238,3 +238,19 @@ h1, h2, h3, p { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+.session-screen {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: radial-gradient(ellipse at 50% 30%, #123c38, #090e15 64%);
+}
+.login-card { display: grid; gap: 18px; width: min(100%, 360px); padding: 26px; border: 1px solid var(--line); border-radius: 15px; background: var(--surface); }
+.login-card h1 { font-size: 24px; }
+.login-card label { display: grid; gap: 7px; font-size: 13px; color: var(--muted); }
+.login-card input { width: 100%; background: #0c131b; color: inherit; border: 1px solid var(--line); padding: 10px; border-radius: 8px; }
+.login-card .small-action { padding: 10px; }
+.history-error { font-size: 12px; }
+.account-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: 12px; }
+.account-actions span { overflow-wrap: anywhere; }

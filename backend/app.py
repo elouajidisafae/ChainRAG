@@ -3,11 +3,12 @@ import os
 from dataclasses import asdict, replace
 from functools import lru_cache
 from threading import Lock
-from urllib.parse import quote
-from uuid import uuid4
+from urllib.parse import quote, urlsplit
+from uuid import UUID, uuid4
 
 import httpx
-from fastapi import FastAPI, File, HTTPException, UploadFile, status
+from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from chainrag_rag.adapters.fabric_status import FabricDocumentStatus
@@ -21,6 +22,7 @@ from chainrag_rag.pipeline import DocumentPreparer
 from chainrag_rag.service import build_services
 from chainrag_rag.vectorstore import VectorStoreError
 
+SESSION_COOKIE = "chainrag_session"
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 
@@ -52,6 +54,12 @@ class ApprovedDocument(BaseModel):
 
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
+    conversation_id: UUID | None = None
+
+
+class LoginRequest(BaseModel):
+    user_id: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=1, max_length=256)
 
 
 class ChatSource(BaseModel):
@@ -70,6 +78,7 @@ class ChatResponse(BaseModel):
     status: AnswerStatus
     answer: str
     sources: list[ChatSource]
+    conversation_id: UUID | None = None
 
 
 class RevocationRequest(BaseModel):
@@ -101,6 +110,14 @@ def create_app() -> FastAPI:
     gateway_url = settings.fabric_gateway_url or "http://127.0.0.1:8001"
     dev_user = os.environ.get("CHAINRAG_DEV_USER_ID", "").strip()
     settings = replace(settings, fabric_gateway_url=gateway_url)
+    dsn = os.environ.get("CHAINRAG_DATABASE_URL")
+    history = None
+    if dsn:
+        from backend.history_store import HistoryStore
+
+        history = HistoryStore(dsn)
+        history.initialize()
+    secure_cookie = os.environ.get("CHAINRAG_SECURE_COOKIE") == "1"
     preparer = DocumentPreparer(settings)
     demo_embeddings = os.environ.get("CHAINRAG_DEMO_EMBEDDINGS") == "1"
     approval_lock = Lock()
@@ -111,17 +128,102 @@ def create_app() -> FastAPI:
         return build_services(settings, embedder=embedder)
     app = FastAPI(title="ChainRAG – Backend local")
 
+    def require_user(request: Request) -> str:
+        if history is not None:
+            user_id = history.get_user(request.cookies.get(SESSION_COOKIE))
+            if not user_id:
+                raise HTTPException(401, "Sign in to continue.")
+            return user_id
+        if not dev_user:
+            raise HTTPException(503, "Configurer CHAINRAG_DEV_USER_ID pour les essais locaux.")
+        return dev_user
+
+    @app.middleware("http")
+    async def protect_private_responses(request: Request, call_next):
+        origin = request.headers.get("origin")
+        if (
+            history is not None and request.method not in {"GET", "HEAD", "OPTIONS"}
+            and origin and urlsplit(origin).netloc != request.headers.get("host")
+        ):
+            return JSONResponse({"detail": "Cross-origin writes are not allowed."}, status_code=403)
+        response = await call_next(request)
+        if history is not None:
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/auth/session")
+    def session_info(request: Request):
+        return {
+            "history_enabled": history is not None,
+            "user_id": history.get_user(request.cookies.get(SESSION_COOKIE)) if history is not None else None,
+        }
+
+    @app.post("/auth/login")
+    def login(request: LoginRequest, response: Response):
+        if history is None:
+            raise HTTPException(503, "Configure PostgreSQL to enable private history.")
+        token = history.login(request.user_id, request.password)
+        if token is None:
+            raise HTTPException(401, "Invalid credentials.")
+        response.set_cookie(SESSION_COOKIE, token, httponly=True, secure=secure_cookie, samesite="strict", max_age=43200)
+        return {"user_id": request.user_id}
+
+    @app.post("/auth/logout")
+    def logout(request: Request, response: Response):
+        if history is not None:
+            history.logout(request.cookies.get(SESSION_COOKIE))
+        response.delete_cookie(SESSION_COOKIE, secure=secure_cookie, httponly=True, samesite="strict")
+        return {"signed_out": True}
+
+    def check_chat_access(workspace_id: str, user_id: str):
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
+                require_role(gateway, workspace_id, user_id, "End User")
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Could not verify workspace access in Fabric.") from exc
+
+    @app.get("/workspaces/{workspace_id}/conversations")
+    def list_conversations(workspace_id: str, user_id: str = Depends(require_user)):
+        if history is None:
+            raise HTTPException(503, "Private history requires PostgreSQL.")
+        check_chat_access(workspace_id, user_id)
+        return history.list_conversations(user_id, workspace_id)
+
+    @app.get("/workspaces/{workspace_id}/conversations/{conversation_id}")
+    def get_conversation(workspace_id: str, conversation_id: UUID, user_id: str = Depends(require_user)):
+        if history is None:
+            raise HTTPException(503, "Private history requires PostgreSQL.")
+        check_chat_access(workspace_id, user_id)
+        conversation = history.get_conversation(user_id, workspace_id, conversation_id)
+        if conversation is None:
+            raise HTTPException(404, "Conversation not found.")
+        fabric = FabricDocumentStatus(gateway_url)
+        manifests = {}
+        for turn in conversation["turns"]:
+            answer = turn["answer"]
+            context = answer.pop("context_documents", None)
+            if context is None:
+                context = [(source["doc_id"], source["version"]) for source in answer["sources"]]
+            for doc_id, _ in context:
+                if doc_id not in manifests:
+                    manifests[doc_id] = fabric.approved_manifest(doc_id, workspace_id)
+            if any(manifests[doc_id].get("version") != str(version) for doc_id, version in context):
+                turn["answer"] = {
+                    "status": "SOURCE_UNAVAILABLE",
+                    "answer": "This answer is no longer available because its source access has changed.",
+                    "sources": [],
+                }
+        return conversation
+
     @app.post(
         "/workspaces/{workspace_id}/documents",
         response_model=ImportedDocument,
         status_code=status.HTTP_201_CREATED,
     )
-    def import_document(workspace_id: str, file: UploadFile = File(...)) -> ImportedDocument:
-        if not dev_user:
-            raise HTTPException(503, "Configurer CHAINRAG_DEV_USER_ID pour les essais locaux.")
+    def import_document(workspace_id: str, file: UploadFile = File(...), user_id: str = Depends(require_user)) -> ImportedDocument:
         try:
             with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
-                require_role(gateway, workspace_id, dev_user, "Document Manager")
+                require_role(gateway, workspace_id, user_id, "Document Manager")
 
                 data = file.file.read(MAX_UPLOAD_BYTES + 1)
                 if len(data) > MAX_UPLOAD_BYTES:
@@ -151,7 +253,7 @@ def create_app() -> FastAPI:
                 registration = gateway.post("/fabric/documents/register-with-merkle", json={
                     "doc_id": doc_id,
                     "workspace_id": workspace_id,
-                    "author_id": dev_user,
+                    "author_id": user_id,
                     "version": str(prepared.version),
                     "ipfs_cid": cid,
                     "sha256_hash": prepared.sha256,
@@ -178,12 +280,10 @@ def create_app() -> FastAPI:
         )
 
     @app.post("/workspaces/{workspace_id}/documents/{doc_id}/approve", response_model=ApprovedDocument)
-    def approve_document(workspace_id: str, doc_id: str, request: ApprovalRequest) -> ApprovedDocument:
-        if not dev_user:
-            raise HTTPException(503, "Configurer CHAINRAG_DEV_USER_ID pour les essais locaux.")
+    def approve_document(workspace_id: str, doc_id: str, request: ApprovalRequest, user_id: str = Depends(require_user)) -> ApprovedDocument:
         try:
             with approval_lock, httpx.Client(base_url=gateway_url, timeout=60) as gateway:
-                require_role(gateway, workspace_id, dev_user, "Workspace Manager")
+                require_role(gateway, workspace_id, user_id, "Workspace Manager")
                 record = fetch_document(gateway, workspace_id, doc_id)
                 if record.get("status") != "PENDING" or record.get("version") != "1":
                     raise HTTPException(409, "La version 1 doit être en attente de validation.")
@@ -205,7 +305,7 @@ def create_app() -> FastAPI:
                     raise HTTPException(409, "La préparation ne correspond pas au manifeste Fabric.")
 
                 services = rag_services()
-                services.ingestion.index_reviewed(prepared, dev_user)
+                services.ingestion.index_reviewed(prepared, user_id)
                 expected_ids = {chunk.chunk_id for chunk in prepared.chunks}
                 stored_chunks = services.store.get_chunks(
                     doc_id, list(range(len(prepared.chunks))), workspace_id, version=prepared.version,
@@ -219,7 +319,7 @@ def create_app() -> FastAPI:
 
                 result = gateway.post("/fabric/documents/validate", json={
                     "doc_id": doc_id,
-                    "validator_id": dev_user,
+                    "validator_id": user_id,
                     "decision": "APPROVE",
                     "comment": request.comment,
                 }).raise_for_status().json()
@@ -242,41 +342,53 @@ def create_app() -> FastAPI:
         )
 
     @app.post("/workspaces/{workspace_id}/chat", response_model=ChatResponse)
-    def chat(workspace_id: str, request: ChatRequest) -> ChatResponse:
-        if not dev_user:
-            raise HTTPException(503, "Configurer CHAINRAG_DEV_USER_ID pour les essais locaux.")
+    def chat(workspace_id: str, request: ChatRequest, user_id: str = Depends(require_user)) -> ChatResponse:
         if not request.question.strip():
             raise HTTPException(422, "La question est vide.")
+        check_chat_access(workspace_id, user_id)
+        if request.conversation_id is not None and (
+            history is None or not history.owns_conversation(user_id, workspace_id, request.conversation_id)
+        ):
+            raise HTTPException(404, "Conversation not found.")
         try:
-            with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
-                require_role(gateway, workspace_id, dev_user, "End User")
             with approval_lock:
                 services = rag_services()
-            answer = services.rag.ask(request.question, workspace_id=workspace_id, user_id=dev_user)
+            answer = services.rag.ask(request.question, workspace_id=workspace_id, user_id=user_id)
         except (httpx.HTTPError, EmbeddingError, VectorStoreError, ValueError) as exc:
             raise HTTPException(502, "La recherche ou le contrôle d’accès a échoué.") from exc
         if answer.status == AnswerStatus.ERROR:
             raise HTTPException(502, answer.error or "La génération a échoué.")
-        return ChatResponse(
+        result = ChatResponse(
             status=answer.status, answer=answer.answer,
             sources=[ChatSource(**asdict(source)) for source in answer.sources],
         )
 
+        if history is not None:
+            check_chat_access(workspace_id, user_id)
+            result.conversation_id = history.append(
+                user_id, workspace_id, request.conversation_id, request.question.strip(),
+                {
+                    **result.model_dump(mode="json", exclude={"conversation_id"}),
+                    "context_documents": answer.context_documents,
+                },
+            )
+            if result.conversation_id is None:
+                raise HTTPException(404, "Conversation not found.")
+        return result
+
     @app.post("/workspaces/{workspace_id}/documents/{doc_id}/revoke")
-    def revoke_document(workspace_id: str, doc_id: str, request: RevocationRequest) -> dict[str, str]:
-        if not dev_user:
-            raise HTTPException(503, "Configurer CHAINRAG_DEV_USER_ID pour les essais locaux.")
+    def revoke_document(workspace_id: str, doc_id: str, request: RevocationRequest, user_id: str = Depends(require_user)) -> dict[str, str]:
         reason = request.reason.strip()
         if not reason:
             raise HTTPException(422, "Préciser le motif de révocation.")
         try:
             with approval_lock, httpx.Client(base_url=gateway_url, timeout=60) as gateway:
-                require_role(gateway, workspace_id, dev_user, "Workspace Manager")
+                require_role(gateway, workspace_id, user_id, "Workspace Manager")
                 record = fetch_document(gateway, workspace_id, doc_id)
                 if record.get("status") != "APPROVED":
                     raise HTTPException(409, "Seule une version approuvée peut être révoquée par cette route.")
                 gateway.post("/fabric/documents/revoke", json={
-                    "doc_id": doc_id, "user_id": dev_user, "reason": reason,
+                    "doc_id": doc_id, "user_id": user_id, "reason": reason,
                 }).raise_for_status()
                 confirmed = fetch_document(gateway, workspace_id, doc_id)
                 if confirmed.get("status") != "REVOKED" or confirmed.get("version") != record.get("version"):

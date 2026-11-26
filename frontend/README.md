@@ -1,6 +1,6 @@
 # ChainRAG frontend
 
-The English-language document chat uses the existing ChainRAG backend. It supports workspace selection, workspace-specific conversation history and clickable source references. Conversations stay available while the tab remains open and are cleared on reload. Each submitted question is evaluated independently. Source excerpts and filenames retain their original language.
+The English-language document chat uses the existing ChainRAG backend. It supports workspace selection, workspace-specific conversation history and clickable source references. When PostgreSQL is enabled, sign in to load your private conversations for each workspace. Conversations persist across reloads. In single-user demo mode, conversations stay in the current tab. Each submitted question is evaluated independently. Source excerpts and filenames retain their original language.
 
 ## Local development
 

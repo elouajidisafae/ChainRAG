@@ -1,4 +1,4 @@
-import { StrictMode, useRef, useState } from 'react';
+import { StrictMode, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
@@ -18,14 +18,17 @@ type Source = {
 };
 
 type Answer = {
-  status: 'ANSWERED' | 'NO_CONTEXT' | 'UNSUPPORTED';
+  status: 'ANSWERED' | 'NO_CONTEXT' | 'UNSUPPORTED' | 'SOURCE_UNAVAILABLE';
+  conversation_id?: string | null;
   answer: string;
   sources: Source[];
 };
 
-type Turn = { id: number; question: string; answer?: Answer; error?: string };
-type Conversation = { id: number; workspace: string; turns: Turn[] };
-type SelectedSource = { turnId: number; source: Source };
+type Turn = { id: string; question: string; answer?: Answer; error?: string };
+type Conversation = { id: string; workspace: string; title: string; turns: Turn[] };
+type Session = { history_enabled: boolean; user_id: string | null };
+type ConversationSummary = Pick<Conversation, 'id' | 'title'>;
+type SelectedSource = { turnId: string; source: Source };
 
 const defaultWorkspace = 'WS_IMPORT_DEMO';
 const prompts = [
@@ -41,6 +44,8 @@ function answerText(answer: Answer) {
 }
 
 function requestError(status: number) {
+  if (status === 401) return 'Your session has expired. Reload the page to sign in again.';
+  if (status === 404) return 'This conversation is unavailable.';
   if (status === 403) return 'You do not have access to this workspace.';
   if (status === 422) return 'Check your workspace ID and question, then try again.';
   if (status === 502 || status === 503) return 'The backend could not complete this request. Check that the backend, Fabric gateway, and Ollama are running.';
@@ -48,14 +53,78 @@ function requestError(status: number) {
 }
 
 function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [sessionError, setSessionError] = useState('');
+  const [userId, setUserId] = useState('');
+  const [password, setPassword] = useState('');
+  const [signingIn, setSigningIn] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/auth/session', { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error();
+        return response.json();
+      })
+      .then(setSession)
+      .catch(() => {
+        if (!controller.signal.aborted) setSessionError('Could not reach ChainRAG. Check the backend and reload.');
+      });
+    return () => controller.abort();
+  }, []);
+
+  async function signIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSigningIn(true);
+    setSessionError('');
+    try {
+      const response = await fetch('/api/auth/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: userId, password }),
+      });
+      if (!response.ok) {
+        setSessionError(response.status === 401 ? 'Invalid account ID or password.' : requestError(response.status));
+        return;
+      }
+      const account = await response.json();
+      setSession({ history_enabled: true, user_id: account.user_id });
+    } catch {
+      setSessionError('Could not reach ChainRAG. Try again.');
+    } finally {
+      setPassword('');
+      setSigningIn(false);
+    }
+  }
+
+  if (!session) return <main className="session-screen"><p role="status">{sessionError || 'Connecting to ChainRAG…'}</p></main>;
+
+  if (session.history_enabled && !session.user_id) return (
+    <main className="session-screen">
+      <form className="login-card" onSubmit={signIn}>
+        <div className="brand"><span className="brand-icon"><Link2 size={21} /></span><span>Chain<span className="accent">RAG</span></span></div>
+        <h1>Sign in</h1>
+        <label>Account ID<input autoComplete="username" value={userId} onChange={(event) => setUserId(event.target.value)} required maxLength={128} /></label>
+        <label>Password<input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required maxLength={256} /></label>
+        {sessionError && <p className="error" role="alert">{sessionError}</p>}
+        <button className="small-action" disabled={signingIn}>{signingIn ? 'Signing in…' : 'Sign in'}</button>
+      </form>
+    </main>
+  );
+
+  return <WorkspaceApp session={session} onSignedOut={() => setSession({ history_enabled: true, user_id: null })} />;
+}
+
+function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut: () => void }) {
   const [workspace, setWorkspace] = useState(defaultWorkspace);
   const [workspaceDraft, setWorkspaceDraft] = useState(defaultWorkspace);
   const [editingWorkspace, setEditingWorkspace] = useState(false);
   const [question, setQuestion] = useState('');
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [activeChatId, setActiveChatId] = useState<number | null>(null);
+  const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const workspaceChats = conversations.filter((chat) => chat.workspace === workspace);
   const turns = workspaceChats.find((chat) => chat.id === activeChatId)?.turns ?? [];
+  const [historyError, setHistoryError] = useState('');
+  const [historyLoading, setHistoryLoading] = useState(session.history_enabled);
   const [pending, setPending] = useState(false);
   const [panelOpen, setPanelOpen] = useState(() => window.matchMedia('(min-width: 821px)').matches);
   const [selected, setSelected] = useState<SelectedSource | null>(null);
@@ -63,7 +132,70 @@ function App() {
   const latest = useRef<HTMLDivElement>(null);
   const nextTurn = useRef(0);
 
-  function openChat(chatId: number | null) {
+  const historyPath = `/api/workspaces/${encodeURIComponent(workspace)}/conversations`;
+
+  useEffect(() => {
+    if (!session.history_enabled) return;
+    const controller = new AbortController();
+    setHistoryError('');
+    setHistoryLoading(true);
+    fetch(historyPath, { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error(requestError(response.status));
+        return response.json();
+      })
+      .then((items: ConversationSummary[]) => {
+        if (!controller.signal.aborted) setConversations((previous) => [
+          ...previous.filter((chat) => chat.workspace !== workspace),
+          ...items.map((item) => ({ ...item, workspace, turns: [] })),
+        ]);
+      })
+      .catch((error: Error) => {
+        if (!controller.signal.aborted) {
+          setConversations((previous) => previous.filter((chat) => chat.workspace !== workspace));
+          setHistoryError(error.message);
+        }
+      })
+      .finally(() => { if (!controller.signal.aborted) setHistoryLoading(false); });
+    return () => controller.abort();
+  }, [historyPath, session.history_enabled, workspace]);
+
+  async function signOut() {
+    setPending(true);
+    try {
+      const response = await fetch('/api/auth/logout', { method: 'POST' });
+      if (!response.ok) throw new Error(requestError(response.status));
+      onSignedOut();
+    } catch {
+      setHistoryError('Could not sign out. Try again.');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function restoreChat(chatId: string) {
+    if (!session.history_enabled || chatId.startsWith('local-')) {
+      openChat(chatId);
+      return;
+    }
+    openChat(null);
+    setPending(true);
+    setHistoryError('');
+    try {
+      const response = await fetch(`${historyPath}/${chatId}`);
+      if (!response.ok) throw new Error(requestError(response.status));
+      const restored: { turns: Array<Omit<Turn, 'id'> & { id: number }> } = await response.json();
+      const restoredTurns = restored.turns.map((turn) => ({ ...turn, id: `saved-${turn.id}` }));
+      setConversations((previous) => previous.map((chat) => chat.id === chatId ? { ...chat, turns: restoredTurns } : chat));
+      openChat(chatId);
+    } catch (error) {
+      setHistoryError(error instanceof Error ? error.message : 'Could not open the conversation.');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  function openChat(chatId: string | null) {
     setActiveChatId(chatId);
     setSelected(null);
     setQuestion('');
@@ -76,12 +208,16 @@ function App() {
     if (!value || pending) return;
     if (value !== workspace) {
       setWorkspace(value);
+      if (session.history_enabled) {
+        setHistoryLoading(true);
+        setConversations([]);
+      }
       openChat(null);
     }
     setEditingWorkspace(false);
   }
 
-  function selectSource(turnId: number, source: Source) {
+  function selectSource(turnId: string, source: Source) {
     setSelected({ turnId, source });
     setPanelOpen(true);
   }
@@ -89,12 +225,12 @@ function App() {
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = question.trim();
-    if (!text || pending) return;
-    const id = ++nextTurn.current;
+    if (!text || pending || historyLoading) return;
+    const id = `local-${++nextTurn.current}`;
     const chatId = activeChatId ?? id;
     const turn = { id, question: text };
     if (activeChatId === null) {
-      setConversations((previous) => [{ id: chatId, workspace, turns: [turn] }, ...previous]);
+      setConversations((previous) => [{ id: chatId, workspace, title: text, turns: [turn] }, ...previous]);
       setActiveChatId(chatId);
     } else {
       setConversations((previous) => previous.map((chat) =>
@@ -114,7 +250,7 @@ function App() {
     try {
       const response = await fetch(`/api/workspaces/${encodeURIComponent(workspace)}/chat`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: text }),
+        body: JSON.stringify({ question: text, ...(session.history_enabled && !chatId.startsWith('local-') ? { conversation_id: chatId } : {}) }),
       });
       if (!response.ok) throw new Error(requestError(response.status));
       const result: Answer = await response.json();
@@ -122,6 +258,11 @@ function App() {
         throw new Error('The backend returned an invalid response.');
       }
       updateTurn({ answer: result });
+      if (result.conversation_id && result.conversation_id !== chatId) {
+        const savedId = result.conversation_id;
+        setConversations((previous) => previous.map((chat) => chat.id === chatId ? { ...chat, id: savedId } : chat));
+        setActiveChatId(savedId);
+      }
       if (result.sources[0]) setSelected({ turnId: id, source: result.sources[0] });
     } catch (error) {
       const message = error instanceof TypeError
@@ -166,12 +307,14 @@ function App() {
             {workspaceChats.map((chat) => (
               <button type="button" className="history-chat" key={chat.id} disabled={pending}
                 aria-current={chat.id === activeChatId ? 'true' : undefined}
-                title={chat.turns[0].question} onClick={() => openChat(chat.id)}>
-                <MessageSquare size={15} /><span>{chat.turns[0].question}</span>
+                title={chat.title} onClick={() => void restoreChat(chat.id)}>
+                <MessageSquare size={15} /><span>{chat.title}</span>
               </button>
             ))}
           </nav>
         )}
+        {historyError && <p className="error history-error" role="alert">{historyError}</p>}
+        {session.user_id && <div className="account-actions"><span>{session.user_id}</span><button className="outline-button" disabled={pending} onClick={() => void signOut()}>Sign out</button></div>}
         <div className="sidebar-footer"><ShieldCheck size={18} /><span>Sources checked before generation</span></div>
       </aside>
 
@@ -228,7 +371,7 @@ function App() {
                 event.currentTarget.form?.requestSubmit();
               }
             }} />
-          <button type="submit" aria-label="Send question" className="send" disabled={pending || !question.trim()}>{pending ? <LoaderCircle size={20} /> : <ArrowUp size={20} />}</button>
+          <button type="submit" aria-label="Send question" className="send" disabled={pending || historyLoading || !question.trim()}>{pending ? <LoaderCircle size={20} /> : <ArrowUp size={20} />}</button>
         </form>
       </main>
 
