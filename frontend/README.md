@@ -41,3 +41,5 @@ System administrators see **Administration** in the top navigation. They can cre
 In **Administration → Users**, a system administrator can create, disable, and re-enable ordinary accounts. Workspace role assignment remains separate from account creation.
 
 A Workspace Manager can open **Members**, select a managed workspace, and assign or remove a membership. Open the same workspace as the invited account after refreshing or signing in again. See [workspace membership setup](../backend/README.md#workspace-membership) for the Fabric upgrade.
+
+**Administration → Maintenance** shows the latest read-only service checks and can refresh them on demand.

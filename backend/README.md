@@ -228,3 +228,11 @@ cd ~/chainrag/fabric/fabric-samples/test-network
 ```
 
 Use the current sequence plus one if it differs. Restart the gateway and backend, then refresh the browser. Use **Administration → Users** to create the account before assigning a role.
+
+## Maintenance checks
+
+**Administration → Maintenance** checks the backend, PostgreSQL, the gateway HTTP API, a Fabric registry read, the IPFS RPC API, Qdrant and the configured Ollama model. Select **Refresh checks** to run the checks again. The view requires a system administrator session and reports a timestamp for the most recent check.
+
+An initialized local Qdrant collection can be checked without loading an embedding model. Until the backend has opened that collection, or while it is busy with an approval, the result may be **Not checked**. Ollama is checked for the configured model's presence and the check does not generate a response.
+
+The IPFS check defaults to `http://127.0.0.1:5001/api/v0`. Set `CHAINRAG_IPFS_RPC_URL` in the backend environment to probe a different RPC address. The page requires no new Fabric deployment on networks that already expose the administrator workspace directory query.

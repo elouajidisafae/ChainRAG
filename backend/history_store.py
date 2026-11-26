@@ -68,6 +68,10 @@ class HistoryStore:
     def connect(self):
         return psycopg.connect(self.dsn, row_factory=dict_row, connect_timeout=5)
 
+    def ping(self) -> bool:
+        with self.connect() as db:
+            return db.execute("SELECT 1").fetchone() is not None
+
     def initialize(self):
         with self.connect() as db:
             db.execute("SELECT pg_advisory_xact_lock(493872604)")

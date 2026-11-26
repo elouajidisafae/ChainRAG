@@ -12,6 +12,8 @@ from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, Up
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, SecretStr, TypeAdapter
 
+from backend.maintenance import ServiceCheck, collect_service_checks
+
 from chainrag_rag.adapters.fabric_status import FabricDocumentStatus
 from chainrag_rag.config import Settings
 from chainrag_rag.contracts.chunk_merkle import FORMAT
@@ -298,6 +300,24 @@ def create_app() -> FastAPI:
             history.logout(request.cookies.get(SESSION_COOKIE))
         response.delete_cookie(SESSION_COOKIE, secure=secure_cookie, httponly=True, samesite="strict")
         return {"signed_out": True}
+
+    @app.get("/admin/maintenance", response_model=list[ServiceCheck], dependencies=[Depends(require_system_admin)])
+    def maintenance():
+        def probe_local_qdrant() -> bool | None:
+            if not approval_lock.acquire(blocking=False):
+                return None
+            try:
+                if not rag_services.cache_info().currsize:
+                    return None
+                store = rag_services().store
+                return store.client.collection_exists(settings.qdrant_collection)
+            finally:
+                approval_lock.release()
+
+        return collect_service_checks(
+            settings, gateway_url, os.environ.get("CHAINRAG_IPFS_RPC_URL", "http://127.0.0.1:5001/api/v0"),
+            history.ping, probe_local_qdrant,
+        )
 
     @app.get("/admin/users", response_model=list[AdminUser], dependencies=[Depends(require_system_admin)])
     def admin_users():

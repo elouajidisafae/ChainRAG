@@ -5,6 +5,7 @@ import {
   ArrowUp, ArrowUpRight, BookOpen, CircleHelp, FileSearch, FileText, Layers3,
   Link2, LoaderCircle, MessageSquare, Plus, ShieldCheck, Users, X,
 } from 'lucide-react';
+import { AdminMaintenance } from './AdminMaintenance';
 import { AdminUsers } from './AdminUsers';
 import { AdminWorkspaces } from './AdminWorkspaces';
 import { DocumentList } from './DocumentList';
@@ -138,7 +139,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
   const showMembers = view === 'members';
   const showChat = view === 'chat';
   const showAdmin = view === 'admin' && session.is_system_admin;
-  const [adminPage, setAdminPage] = useState<'workspaces' | 'users'>('workspaces');
+  const [adminPage, setAdminPage] = useState<'workspaces' | 'users' | 'maintenance'>('workspaces');
   const documentWorkspaces = availableWorkspaces.filter((item) => ['Document Manager', 'Workspace Manager'].includes(item.role));
   const reviewWorkspaces = availableWorkspaces.filter((item) => item.role === 'Workspace Manager');
   const viewWorkspaces = showDocuments ? documentWorkspaces : showReview || showMembers ? reviewWorkspaces
@@ -374,6 +375,8 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
             onClick={() => setAdminPage('workspaces')}>Workspaces</button>
           <button className="outline-button" disabled={uploading} aria-current={adminPage === 'users' ? 'page' : undefined}
             onClick={() => setAdminPage('users')}>Users</button>
+          <button className="outline-button" disabled={uploading} aria-current={adminPage === 'maintenance' ? 'page' : undefined}
+            onClick={() => setAdminPage('maintenance')}>Maintenance</button>
         </nav>
       </aside> : <aside className="sidebar" aria-label="Page controls">
         <div className="workspace-section">
@@ -418,7 +421,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
         {showChat && workspace && <div className="sidebar-footer"><ShieldCheck size={18} /><span>Sources checked before generation</span></div>}
       </aside>}
 
-      {showAdmin ? (adminPage === 'users' ? <AdminUsers onBusy={setUploading} />
+      {showAdmin ? (adminPage === 'maintenance' ? <AdminMaintenance /> : adminPage === 'users' ? <AdminUsers onBusy={setUploading} />
         : <AdminWorkspaces onBusy={setUploading} onCreated={() => setWorkspacesRevision((value) => value + 1)} />) : !workspace ? <main className="main">
         <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>{showChat ? 'Document chat' : showDocuments ? 'Documents' : showMembers ? 'Members' : 'Review'}</h1></div></header>
         <section className="workspace-empty" aria-live="polite">

@@ -337,3 +337,11 @@ h1, h2, h3, p { margin: 0; }
 .admin-nav [aria-current] { color: var(--accent); border-color: #2a504d; background: #112626; }
 @media (max-width: 590px) { .admin-nav { display: flex; flex-wrap: wrap; } }
 .admin-layout .upload-card h2 { font-size: 17px; }
+
+.maintenance-card { width: min(100%, 790px); }
+.maintenance-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 13px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.service-status { border-radius: 6px; padding: 4px 8px; white-space: nowrap; font-size: 12px; }
+.service-operational { background: #153630; color: #96efdc; }
+.service-unavailable { background: #41292a; color: #ffada8; }
+.service-not_ready { background: #392d1d; color: #f7d38f; }
+.service-not_checked { background: #26323c; color: #b2c1cc; }

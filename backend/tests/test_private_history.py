@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import app
+from backend.maintenance import ServiceCheck
 from chainrag_rag.contracts.chunk_merkle import FORMAT
 from chainrag_rag.graph.workflow import AnswerStatus, RagAnswer, Source
 
@@ -96,6 +97,7 @@ def test_private_history_on_postgresql(monkeypatch):
         assert first.post("/auth/login", json={"user_id": alice, "password": password}).status_code == 200
         assert second.post("/auth/login", json={"user_id": bob, "password": password}).status_code == 200
         assert first.get("/admin/users").status_code == 403
+        assert first.get("/admin/maintenance").status_code == 403
         assert first.post("/admin/users", json={"user_id": "blocked", "password": password}).status_code == 403
         assert first.get("/admin/workspaces").status_code == 403
         assert first.post("/admin/workspaces", json={"name": "Blocked", "owner_id": bob}).status_code == 403
@@ -103,6 +105,9 @@ def test_private_history_on_postgresql(monkeypatch):
         admin_login = administrator.post("/auth/login", json={"user_id": admin, "password": password})
         assert admin_login.json()["is_system_admin"] is True
         assert administrator.get("/auth/session").json()["is_system_admin"] is True
+        monkeypatch.setattr(app, "collect_service_checks", lambda settings, gateway, ipfs, ping, local:
+            [ServiceCheck("PostgreSQL", "operational" if ping() else "unavailable", "Checked", "2026-11-26T00:00:00+00:00")])
+        assert administrator.get("/admin/maintenance").json()[0]["status"] == "operational"
         assert administrator.get("/admin/workspaces").json()["workspaces"] == []
         assert administrator.post("/admin/workspaces", json={"name": "Unknown", "owner_id": "missing"}).status_code == 422
         created_ws = administrator.post("/admin/workspaces", json={"name": "Finance", "owner_id": bob})
