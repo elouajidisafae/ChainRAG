@@ -24,6 +24,7 @@ type Answer = {
 };
 
 type Turn = { id: number; question: string; answer?: Answer; error?: string };
+type Conversation = { id: number; workspace: string; turns: Turn[] };
 type SelectedSource = { turnId: number; source: Source };
 
 const defaultWorkspace = 'WS_IMPORT_DEMO';
@@ -51,7 +52,10 @@ function App() {
   const [workspaceDraft, setWorkspaceDraft] = useState(defaultWorkspace);
   const [editingWorkspace, setEditingWorkspace] = useState(false);
   const [question, setQuestion] = useState('');
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeChatId, setActiveChatId] = useState<number | null>(null);
+  const workspaceChats = conversations.filter((chat) => chat.workspace === workspace);
+  const turns = workspaceChats.find((chat) => chat.id === activeChatId)?.turns ?? [];
   const [pending, setPending] = useState(false);
   const [panelOpen, setPanelOpen] = useState(() => window.matchMedia('(min-width: 821px)').matches);
   const [selected, setSelected] = useState<SelectedSource | null>(null);
@@ -59,8 +63,8 @@ function App() {
   const latest = useRef<HTMLDivElement>(null);
   const nextTurn = useRef(0);
 
-  function clearConversation() {
-    setTurns([]);
+  function openChat(chatId: number | null) {
+    setActiveChatId(chatId);
     setSelected(null);
     setQuestion('');
     composer.current?.focus();
@@ -72,7 +76,7 @@ function App() {
     if (!value || pending) return;
     if (value !== workspace) {
       setWorkspace(value);
-      clearConversation();
+      openChat(null);
     }
     setEditingWorkspace(false);
   }
@@ -87,7 +91,22 @@ function App() {
     const text = question.trim();
     if (!text || pending) return;
     const id = ++nextTurn.current;
-    setTurns((previous) => [...previous, { id, question: text }]);
+    const chatId = activeChatId ?? id;
+    const turn = { id, question: text };
+    if (activeChatId === null) {
+      setConversations((previous) => [{ id: chatId, workspace, turns: [turn] }, ...previous]);
+      setActiveChatId(chatId);
+    } else {
+      setConversations((previous) => previous.map((chat) =>
+        chat.id === chatId ? { ...chat, turns: [...chat.turns, turn] } : chat,
+      ));
+    }
+
+    function updateTurn(fields: Partial<Pick<Turn, 'answer' | 'error'>>) {
+      setConversations((previous) => previous.map((chat) => chat.id === chatId
+        ? { ...chat, turns: chat.turns.map((entry) => entry.id === id ? { ...entry, ...fields } : entry) }
+        : chat));
+    }
     setQuestion('');
     setSelected(null);
     setPending(true);
@@ -102,14 +121,14 @@ function App() {
       if (!Array.isArray(result.sources) || typeof result.answer !== 'string') {
         throw new Error('The backend returned an invalid response.');
       }
-      setTurns((previous) => previous.map((turn) => turn.id === id ? { ...turn, answer: result } : turn));
+      updateTurn({ answer: result });
       if (result.sources[0]) setSelected({ turnId: id, source: result.sources[0] });
     } catch (error) {
       const message = error instanceof TypeError
         ? 'Could not reach ChainRAG. Check that the frontend and backend are running.'
         : error instanceof Error && !(error instanceof SyntaxError)
           ? error.message : 'The backend returned an invalid response.';
-      setTurns((previous) => previous.map((turn) => turn.id === id ? { ...turn, error: message } : turn));
+      updateTurn({ error: message });
       setQuestion((draft) => draft || text);
     } finally {
       setPending(false);
@@ -140,8 +159,19 @@ function App() {
             </button>
           )}
         </div>
-        <button className="new-chat" disabled={pending} onClick={clearConversation}><Plus size={18} /> New chat</button>
-        <div className="nav-current"><MessageSquare size={17} /> Document chat</div>
+        <button className="new-chat" disabled={pending} onClick={() => openChat(null)}><Plus size={18} /> New chat</button>
+        {workspaceChats.length > 0 && (
+          <nav className="chat-history" aria-label="Conversations">
+            <span className="label">Conversations</span>
+            {workspaceChats.map((chat) => (
+              <button type="button" className="history-chat" key={chat.id} disabled={pending}
+                aria-current={chat.id === activeChatId ? 'true' : undefined}
+                title={chat.turns[0].question} onClick={() => openChat(chat.id)}>
+                <MessageSquare size={15} /><span>{chat.turns[0].question}</span>
+              </button>
+            ))}
+          </nav>
+        )}
         <div className="sidebar-footer"><ShieldCheck size={18} /><span>Sources checked before generation</span></div>
       </aside>
 
