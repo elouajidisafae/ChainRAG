@@ -381,10 +381,6 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
             </button>
           )}
         </div>
-        {showDocuments && workspace && canUpload && <button className="new-chat" disabled={uploading}
-          aria-expanded={uploadFormOpen} onClick={() => setUploadFormOpen(!uploadFormOpen)}>
-          <Plus size={18} /> {uploadFormOpen ? 'Close upload' : 'New upload'}
-        </button>}
         {showChat && workspace && <button className="new-chat" disabled={pending || uploading} onClick={() => openChat(null)}><Plus size={18} /> New chat</button>}
         {showChat && workspaceChats.length > 0 && (
           <nav className="chat-history" aria-label="Conversations">
@@ -420,6 +416,10 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
       </main> : showDocuments ? <main className="main">
         <header className="topbar"><div className="topbar-title"><FileText size={18} /><h1>Documents</h1></div></header>
         <div className="documents-content">
+          {canUpload && <button className="upload-submit" disabled={uploading}
+            aria-expanded={uploadFormOpen} onClick={() => setUploadFormOpen(!uploadFormOpen)}>
+            <Plus size={17} /> {uploadFormOpen ? 'Close upload' : 'New upload'}
+          </button>}
           {canUpload && uploadFormOpen && <Documents key={workspace} workspace={workspace} workspaceName={activeWorkspace?.name ?? workspace}
             onUploading={setUploading} onUploaded={() => setDocumentsRevision((value) => value + 1)} />}
           <DocumentList key={`list-${workspace}`} workspace={workspace} revision={documentsRevision} onBusy={setUploading} />
