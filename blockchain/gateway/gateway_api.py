@@ -205,3 +205,11 @@ def list_document_versions(doc_id: str):
         return fabric_client.fabric_list_document_versions(doc_id)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/fabric/documents/{doc_id}/versions/{version}/reject")
+def reject_version(doc_id: str, version: str, req: ActivateVersionPayload):
+    try:
+        return fabric_client.fabric_reject_document_version(doc_id, version, req.validator_id, req.comment)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

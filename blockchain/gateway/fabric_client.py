@@ -150,3 +150,7 @@ def fabric_list_workspace_documents(workspace_id: str) -> list[dict]:
 
 def fabric_list_document_versions(doc_id: str) -> list[dict]:
     return _query("document_registry", "ListDocumentVersions", [doc_id])
+
+
+def fabric_reject_document_version(doc_id: str, version: str, validator_id: str, comment: str) -> dict:
+    return _invoke("document_registry", "RejectDocumentVersion", [doc_id, version, validator_id, comment])

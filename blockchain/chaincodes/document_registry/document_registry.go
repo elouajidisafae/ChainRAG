@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hyperledger/fabric-contract-api-go/contractapi"
@@ -219,6 +220,47 @@ func (s *SmartContract) ActivateDocumentVersion(ctx contractapi.TransactionConte
 		return err
 	}
 	return ctx.GetStub().PutState(docID, activated)
+}
+
+func (s *SmartContract) RejectDocumentVersion(ctx contractapi.TransactionContextInterface, docID, version, validatorID, comment string) error {
+	current, err := s.GetDocument(ctx, docID)
+	if err != nil {
+		return err
+	}
+	if current.Version == version {
+		return fmt.Errorf("la version courante ne peut pas etre rejetee via cette transaction")
+	}
+	pending, err := s.GetDocumentVersion(ctx, docID, version)
+	if err != nil {
+		return err
+	}
+	if pending.Status != "PENDING" {
+		return fmt.Errorf("la version %s doit etre PENDING", version)
+	}
+	if pending.AuthorID == "" || validatorID == "" || pending.AuthorID == validatorID {
+		return fmt.Errorf("le validateur doit etre different de l'auteur de la version")
+	}
+	comment = strings.TrimSpace(comment)
+	if comment == "" {
+		return fmt.Errorf("un motif de rejet est requis")
+	}
+	timestamp, err := ctx.GetStub().GetTxTimestamp()
+	if err != nil {
+		return err
+	}
+	pending.Status = "REJECTED"
+	pending.ValidatorID = validatorID
+	pending.ValidationComment = comment
+	pending.ValidationTimestamp = time.Unix(timestamp.Seconds, int64(timestamp.Nanos)).UTC().Format(time.RFC3339)
+	data, err := json.Marshal(pending)
+	if err != nil {
+		return err
+	}
+	key, err := versionKey(ctx, docID, version)
+	if err != nil {
+		return err
+	}
+	return ctx.GetStub().PutState(key, data)
 }
 
 func versionKey(ctx contractapi.TransactionContextInterface, docID, version string) (string, error) {

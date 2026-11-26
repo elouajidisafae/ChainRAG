@@ -179,7 +179,6 @@ export function DocumentList({ workspace, review = false, userId, revision, canU
       setError('Enter the original file name, including its extension.');
       return;
     }
-    if (action === 'reject' && selected.version !== '1') return;
     if (action === 'reject' && !comment.trim()) {
       setError('Enter a reason for rejecting this document.');
       return;
@@ -190,7 +189,7 @@ export function DocumentList({ workspace, review = false, userId, revision, canU
     try {
       const documentPath = `${base}/${encodeURIComponent(selected.doc_id)}`;
       const endpoint = selected.version === '1' ? `${documentPath}/${action}`
-        : `${documentPath}/versions/${encodeURIComponent(selected.version)}/approve`;
+        : `${documentPath}/versions/${encodeURIComponent(selected.version)}/${action}`;
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -201,7 +200,7 @@ export function DocumentList({ workspace, review = false, userId, revision, canU
       const result = await response.json();
       const expected = action === 'approve' ? 'APPROVED' : 'REJECTED';
       if (result.status !== expected) throw new Error('Fabric did not confirm the decision.');
-      setNotice(action === 'reject' ? 'Document rejected.' : selected.version === '1' ? 'Document approved.' : 'Version activated.');
+      setNotice(action === 'reject' ? (selected.version === '1' ? 'Document rejected.' : 'Version rejected.') : selected.version === '1' ? 'Document approved.' : 'Version activated.');
       setSelected(null);
       setReload((value) => value + 1);
     } catch (failure) {
@@ -254,7 +253,7 @@ export function DocumentList({ workspace, review = false, userId, revision, canU
           maxLength={1000} rows={3} disabled={pending} /></label>
         <div className="review-actions">
           <button className="upload-submit" value="approve" type="submit" disabled={pending}>{pending ? 'Saving…' : selected.version === '1' ? 'Approve document' : 'Approve and activate'}</button>
-          {selected.version === '1' && <button className="outline-button" value="reject" type="submit" disabled={pending}>Reject document</button>}
+          <button className="outline-button" value="reject" type="submit" disabled={pending}>{selected.version === '1' ? 'Reject document' : 'Reject version'}</button>
           <button className="outline-button" type="button" disabled={pending} onClick={() => { setSelected(null); setError(''); }}>Cancel</button>
         </div>
       </form>}

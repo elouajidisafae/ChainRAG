@@ -374,7 +374,12 @@ def create_app() -> FastAPI:
                     entries = gateway.get(f"/fabric/documents/{quote(doc_id, safe='')}/versions").raise_for_status().json()
                     if any(entry["document"]["status"] == "PENDING" for entry in entries):
                         raise HTTPException(409, "This document already has a pending version.")
-                    version = int(current["version"]) + 1
+                    existing_versions = [int(current["version"])]
+                    for entry in entries:
+                        registered_version = entry["document"]["version"]
+                        if isinstance(registered_version, str) and registered_version.isdecimal():
+                            existing_versions.append(int(registered_version))
+                    version = max(existing_versions) + 1
                 filename = file.filename or ""
                 try:
                     prepared = preparer.prepare(data, filename, workspace_id, doc_id=doc_id, version=version)
@@ -528,27 +533,42 @@ def create_app() -> FastAPI:
 
     @app.post("/workspaces/{workspace_id}/documents/{doc_id}/reject")
     def reject_document(workspace_id: str, doc_id: str, request: RejectionRequest, user_id: str = Depends(require_user)):
+        return reject_version(workspace_id, doc_id, request, user_id, 1)
+
+    @app.post("/workspaces/{workspace_id}/documents/{doc_id}/versions/{version}/reject")
+    def reject_later_version(workspace_id: str, doc_id: str, version: int, request: RejectionRequest, user_id: str = Depends(require_user)):
+        if version <= 1:
+            raise HTTPException(422, "Select a version newer than the first version.")
+        return reject_version(workspace_id, doc_id, request, user_id, version)
+
+    def reject_version(workspace_id: str, doc_id: str, request: RejectionRequest, user_id: str, version: int):
         comment = request.comment.strip()
         if not comment:
             raise HTTPException(422, "A rejection reason is required.")
         try:
             with approval_lock, httpx.Client(base_url=gateway_url, timeout=60) as gateway:
                 require_document_role(gateway, workspace_id, user_id, "Workspace Manager")
-                record = fetch_document(gateway, workspace_id, doc_id)
+                record = fetch_document(gateway, workspace_id, doc_id) if version == 1 else fetch_version(gateway, workspace_id, doc_id, version)
                 require_independent_reviewer(record, user_id)
-                if record.get("status") != "PENDING" or record.get("version") != "1":
-                    raise HTTPException(409, "Only a pending first version can be rejected here.")
-                result = gateway.post("/fabric/documents/validate", json={
-                    "doc_id": doc_id, "validator_id": user_id, "decision": "REJECT", "comment": comment,
-                }).raise_for_status().json()
-                confirmed = result.get("document") if isinstance(result, dict) else None
+                if record.get("status") != "PENDING" or record.get("version") != str(version):
+                    raise HTTPException(409, "Only a pending version can be rejected.")
+                decision = {"validator_id": user_id, "comment": comment}
+                if version == 1:
+                    result = gateway.post("/fabric/documents/validate", json={
+                        **decision, "doc_id": doc_id, "decision": "REJECT",
+                    }).raise_for_status().json()
+                    confirmed = result.get("document") if isinstance(result, dict) else None
+                else:
+                    endpoint = f"/fabric/documents/{quote(doc_id, safe='')}/versions/{version}/reject"
+                    gateway.post(endpoint, json=decision).raise_for_status()
+                    confirmed = fetch_version(gateway, workspace_id, doc_id, version)
                 if not isinstance(confirmed, dict) or any(confirmed.get(key) != value for key, value in {
-                    "doc_id": doc_id, "workspace_id": workspace_id, "version": "1", "status": "REJECTED",
+                    "doc_id": doc_id, "workspace_id": workspace_id, "version": str(version), "status": "REJECTED",
                 }.items()):
                     raise HTTPException(502, "Fabric did not confirm the rejection.")
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not record the rejection in Fabric.") from exc
-        return {"doc_id": doc_id, "status": "REJECTED"}
+        return {"doc_id": doc_id, "version": version, "status": "REJECTED"}
 
     @app.post("/workspaces/{workspace_id}/chat", response_model=ChatResponse)
     def chat(workspace_id: str, request: ChatRequest, user_id: str = Depends(require_user)) -> ChatResponse:

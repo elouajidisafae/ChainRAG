@@ -108,4 +108,14 @@ func TestRegisterDocumentWithMerkle(t *testing.T) {
 	if rejected.Status == 200 {
 		t.Fatal("une version rejetée doit refuser une approbation directe")
 	}
+
+	invoke("tx15", "StageDocumentVersion", "DOC", "3", "sha256-v3", "cid-v3", "author", root, "chainrag-chunks-v1", "3")
+	invoke("tx16", "RejectDocumentVersion", "DOC", "3", "manager", "incorrect text")
+	if current := read("tx17", "GetDocument", "DOC"); current.Status != "APPROVED" || current.Version != "2" {
+		t.Fatalf("le rejet a modifié la version active : %+v", current)
+	}
+	if rejected := read("tx18", "GetDocumentVersion", "DOC", "3"); rejected.Status != "REJECTED" || rejected.ValidationComment != "incorrect text" {
+		t.Fatalf("rejet absent de l'historique : %+v", rejected)
+	}
+	invoke("tx19", "StageDocumentVersion", "DOC", "4", "sha256-v4", "cid-v4", "author", root, "chainrag-chunks-v1", "3")
 }
