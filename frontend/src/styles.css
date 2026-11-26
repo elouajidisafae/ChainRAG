@@ -317,3 +317,12 @@ h1, h2, h3, p { margin: 0; }
   .sidebar { justify-content: flex-start; }
   .sidebar .workspace-select { max-width: min(55vw, 240px); }
 }
+
+.version-history { margin-top: 20px; }
+.version-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.version-row { padding: 13px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.version-row details { margin-top: 9px; color: var(--muted); }
+.version-row summary { width: fit-content; cursor: pointer; color: var(--accent); }
+.version-comment { margin-top: 7px; overflow-wrap: anywhere; }
+.version-evidence { display: grid; gap: 9px; margin: 10px 0 0; }
+.version-evidence dd { margin: 3px 0 0; color: #d7e2e8; overflow-wrap: anywhere; }

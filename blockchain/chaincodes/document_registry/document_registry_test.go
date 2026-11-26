@@ -60,6 +60,15 @@ func TestRegisterDocumentWithMerkle(t *testing.T) {
 	if pending := read("tx6", "GetDocumentVersion", "DOC", "2"); pending.Status != "PENDING" {
 		t.Fatalf("nouvelle version avant bascule : %+v", pending)
 	}
+	var versions []DocumentVersion
+	if err := json.Unmarshal(invoke("before-switch", "ListDocumentVersions", "DOC"), &versions); err != nil {
+		t.Fatal(err)
+	}
+	if len(versions) != 2 || !versions[0].IsCurrent || versions[0].Document.Version != "1" ||
+		versions[1].IsCurrent || versions[1].Document.Status != "PENDING" {
+		t.Fatalf("versions avant bascule : %+v", versions)
+	}
+
 	selfActivation := stub.MockInvoke("self-v2", [][]byte{
 		[]byte("ActivateDocumentVersion"), []byte("DOC"), []byte("2"), []byte("author"), []byte("self"),
 	})
@@ -72,6 +81,14 @@ func TestRegisterDocumentWithMerkle(t *testing.T) {
 	}
 	if old := read("tx9", "GetDocumentVersion", "DOC", "1"); old.Status != "SUPERSEDED" || old.IPFSCID != "cid" {
 		t.Fatalf("ancienne version après bascule : %+v", old)
+	}
+
+	if err := json.Unmarshal(invoke("after-switch", "ListDocumentVersions", "DOC"), &versions); err != nil {
+		t.Fatal(err)
+	}
+	if len(versions) != 2 || versions[0].Document.Version != "2" || !versions[0].IsCurrent ||
+		versions[1].Document.Status != "SUPERSEDED" || versions[1].IsCurrent {
+		t.Fatalf("versions après bascule : %+v", versions)
 	}
 
 	invoke("tx10", "RegisterDocument", "OTHER", "sha256", "cid", "OTHER_WS", "1", "author")

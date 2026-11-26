@@ -49,6 +49,16 @@ class DocumentListItem(BaseModel):
     scan_verdict: str | None = None
 
 
+class DocumentVersionItem(DocumentListItem):
+    is_current: bool
+    ipfs_cid: str
+    sha256_hash: str
+    merkle_root: str
+    validator_id: str
+    validation_timestamp: str
+    validation_comment: str
+
+
 class RejectionRequest(BaseModel):
     comment: str = Field(min_length=1, max_length=1000)
 
@@ -286,6 +296,30 @@ def create_app() -> FastAPI:
             return sorted(documents, key=lambda doc: (doc.created_at, doc.doc_id), reverse=True)
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not load documents from Fabric.") from exc
+
+    @app.get("/workspaces/{workspace_id}/documents/{doc_id}/versions", response_model=list[DocumentVersionItem])
+    def list_document_versions(workspace_id: str, doc_id: str, user_id: str = Depends(require_user)):
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
+                require_document_role(gateway, workspace_id, user_id, "Document Manager", "Workspace Manager")
+                fetch_document(gateway, workspace_id, doc_id)
+                records = gateway.get(f"/fabric/documents/{quote(doc_id, safe='')}/versions").raise_for_status().json()
+            if not isinstance(records, list):
+                raise ValueError("Invalid version list")
+            metadata = history.workspace_uploads(workspace_id) if history is not None else {}
+            versions = []
+            for entry in records:
+                record = entry["document"]
+                if record["doc_id"] != doc_id or record["workspace_id"] != workspace_id:
+                    continue
+                saved = metadata.get((doc_id, record["version"]), {})
+                versions.append(DocumentVersionItem.model_validate({
+                    **record, "is_current": entry["is_current"],
+                    "filename": saved.get("filename"), "scan_verdict": saved.get("scan_verdict"),
+                }))
+            return versions
+        except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+            raise HTTPException(502, "Could not load document versions from Fabric.") from exc
 
     @app.post(
         "/workspaces/{workspace_id}/documents",

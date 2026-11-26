@@ -146,3 +146,7 @@ def fabric_list_user_workspaces(user_id: str) -> list[dict]:
 
 def fabric_list_workspace_documents(workspace_id: str) -> list[dict]:
     return _query("document_registry", "ListWorkspaceDocuments", [workspace_id])
+
+
+def fabric_list_document_versions(doc_id: str) -> list[dict]:
+    return _query("document_registry", "ListDocumentVersions", [doc_id])

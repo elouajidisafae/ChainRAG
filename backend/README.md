@@ -175,3 +175,16 @@ cd ~/chainrag/fabric/fabric-samples/test-network
 If the registry is still at sequence 3, use `-ccv 1.4 -ccs 4` instead. Restart the application backend after deployment. In signed-in mode, create a local login for the Fabric member `document_demo` with `python -m backend.create_chat_user document_demo`. Use `import_demo` to review that user's upload. A prior document submitted by `import_demo` needs another Workspace Manager for a decision.
 
 The backend checks the exact workspace role of the session account. The chaincode compares the submitted author and reviewer IDs. The development gateway still signs with the shared Org1 identity and should remain internal.
+
+## Document version history
+
+The **Versions** action in **Documents** loads the current record and any pending or archived versions from Fabric. The backend checks the session account's workspace role before returning the version data. The view marks the current approved version as **Active in chat**. **Ledger details** exposes the recorded CID, SHA-256, Merkle root and review fields when available.
+
+Deploy document registry version 1.5 on the existing channel. If the currently committed sequence is 5, run:
+
+```bash
+cd ~/chainrag/fabric/fabric-samples/test-network
+./network.sh deployCC -ccn document_registry -ccp ../../../blockchain/chaincodes/document_registry -ccl go -c chainrag-channel -ccv 1.5 -ccs 6
+```
+
+If the currently committed sequence differs, use that sequence plus one. Then restart the gateway and backend. This screen reads existing versions. Uploading and reviewing later versions from the browser is a separate workflow.

@@ -12,6 +12,16 @@ type DocumentRecord = {
   scan_verdict: string | null;
 };
 
+type DocumentVersion = DocumentRecord & {
+  is_current: boolean;
+  ipfs_cid: string;
+  sha256_hash: string;
+  merkle_root: string;
+  validator_id: string;
+  validation_timestamp: string;
+  validation_comment: string;
+};
+
 const statusLabels: Record<string, string> = {
   PENDING: 'Pending review',
   APPROVED: 'Approved',
@@ -33,6 +43,69 @@ function documentError(status: number) {
   return 'This request failed. Check that ChainRAG and the Fabric gateway are running.';
 }
 
+function VersionHistory({ endpoint, document, revision, onClose }: {
+  endpoint: string;
+  document: DocumentRecord;
+  revision: number;
+  onClose: () => void;
+}) {
+  const [versions, setVersions] = useState<DocumentVersion[] | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setVersions(null);
+    setError('');
+    fetch(endpoint, { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error(documentError(response.status));
+        return response.json();
+      })
+      .then((items: DocumentVersion[]) => {
+        if (!Array.isArray(items)) throw new Error('The backend returned an invalid version list.');
+        if (!controller.signal.aborted) setVersions(items);
+      })
+      .catch((failure: Error) => {
+        if (!controller.signal.aborted) setError(failure.message);
+      });
+    return () => controller.abort();
+  }, [endpoint, revision]);
+
+  return <section className="review-form version-history" aria-label="Version history">
+    <div className="version-heading">
+      <div><h3>Version history</h3><p className="source-meta">{document.filename ?? document.doc_id}</p></div>
+      <button type="button" className="outline-button" onClick={onClose}>Close</button>
+    </div>
+    {error ? <p className="error" role="alert">{error}</p>
+      : versions === null ? <p className="waiting" role="status"><LoaderCircle size={16} /> Loading versions…</p>
+      : versions.length === 0 ? <p className="list-empty">No versions found.</p>
+      : <ul className="document-rows">{versions.map((version) => (
+        <li className="version-row" key={version.version}>
+          <div className="version-heading">
+            <strong>Version {version.version}</strong>
+            <span className={version.status === 'PENDING' ? 'pending-badge' : 'document-status'}>
+              {version.is_current && version.status === 'APPROVED' ? 'Active in chat' : statusLabels[version.status] ?? 'Unknown status'}
+            </span>
+          </div>
+          <p className="source-meta">{scanLabels[version.scan_verdict ?? ''] ?? 'Scan verdict unavailable'}
+            {version.author_id && ` · Submitted by ${version.author_id}`}</p>
+          {version.validation_comment && <p className="version-comment">{version.validation_comment}</p>}
+          <details>
+            <summary>Ledger details</summary>
+            <dl className="version-evidence">
+              <div><dt>Registered</dt><dd>{version.created_at}</dd></div>
+              {version.validator_id && <div><dt>Reviewer</dt><dd>{version.validator_id}</dd></div>}
+              {version.validation_timestamp && <div><dt>Decision recorded</dt><dd>{version.validation_timestamp}</dd></div>}
+              <div><dt>IPFS CID</dt><dd><code>{version.ipfs_cid}</code></dd></div>
+              <div><dt>SHA-256</dt><dd><code>{version.sha256_hash}</code></dd></div>
+              {version.merkle_root && <div><dt>Merkle root</dt><dd><code>{version.merkle_root}</code></dd></div>}
+            </dl>
+          </details>
+        </li>
+      ))}</ul>}
+  </section>;
+}
+
 export function DocumentList({ workspace, review = false, userId, revision, onBusy }: {
   workspace: string;
   review?: boolean;
@@ -44,6 +117,7 @@ export function DocumentList({ workspace, review = false, userId, revision, onBu
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [viewed, setViewed] = useState<DocumentRecord | null>(null);
   const [selected, setSelected] = useState<DocumentRecord | null>(null);
   const [filename, setFilename] = useState('');
   const [comment, setComment] = useState('');
@@ -139,9 +213,13 @@ export function DocumentList({ workspace, review = false, userId, revision, onBu
             {review && (document.author_id === userId || !document.author_id
               ? <span className="document-status">Needs another reviewer</span>
               : <button className="outline-button" disabled={pending} onClick={() => open(document)}>Review</button>)}
+            {!review && <button className="outline-button" onClick={() => setViewed(document)}
+              aria-label={`View versions for ${document.filename ?? document.doc_id}`}>Versions</button>}
           </li>
         ))}
       </ul>}
+      {viewed && <VersionHistory key={viewed.doc_id} document={viewed} revision={revision}
+        endpoint={`${base}/${encodeURIComponent(viewed.doc_id)}/versions`} onClose={() => setViewed(null)} />}
       {selected && <form className="upload-form review-form" onSubmit={decide}>
         <h3>{selected.filename ?? selected.doc_id}</h3>
         <a className="review-download" href={`${base}/${encodeURIComponent(selected.doc_id)}/file`} download><Download size={15} /> Download verified file</a>

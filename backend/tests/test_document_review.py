@@ -15,6 +15,7 @@ def test_document_list_and_review_are_scoped_to_the_workspace(monkeypatch):
     record = {
         "doc_id": "DOC_TEST", "author_id": "uploader", "workspace_id": "WS_TEST", "version": "1", "status": "PENDING",
         "created_at": "2026-11-26T12:00:00Z", "ipfs_cid": "example-cid", "sha256_hash": sha256_hex(CONTENT),
+        "merkle_root": "a" * 64, "validator_id": "", "validation_timestamp": "", "validation_comment": "",
     }
     role = "End User"
     valid_file = True
@@ -28,6 +29,12 @@ def test_document_list_and_review_are_scoped_to_the_workspace(monkeypatch):
         if path == "/fabric/documents":
             assert request.url.params["workspace_id"] == "WS_TEST"
             return httpx.Response(200, json=[record, dict(record, workspace_id="OTHER", doc_id="DOC_PRIVATE")])
+        if path == "/fabric/documents/DOC_TEST/versions":
+            return httpx.Response(200, json=[
+                {"document": record, "is_current": True},
+                {"document": dict(record, version="2"), "is_current": False},
+                {"document": dict(record, workspace_id="OTHER", version="3"), "is_current": False},
+            ])
         if path == "/fabric/documents/DOC_TEST":
             return httpx.Response(200, json=record)
         if path == "/ipfs/download/example-cid":
@@ -42,10 +49,15 @@ def test_document_list_and_review_are_scoped_to_the_workspace(monkeypatch):
             transport=httpx.MockTransport(gateway), **options,
         ))
         assert api.get(PATH).status_code == 403
+        assert api.get(f"{PATH}/DOC_TEST/versions").status_code == 403
         assert api.get(f"{PATH}/DOC_TEST/file").status_code == 403
         assert api.post(f"{PATH}/DOC_TEST/reject", json={"comment": "Found an error"}).status_code == 403
         role = "Document Manager"
         assert api.get(PATH).status_code == 200
+        versions = api.get(f"{PATH}/DOC_TEST/versions")
+        assert versions.status_code == 200
+        assert [(item["version"], item["is_current"]) for item in versions.json()] == [("1", True), ("2", False)]
+        assert versions.json()[0]["merkle_root"] == "a" * 64
         assert api.post(f"{PATH}/DOC_TEST/reject", json={"comment": "Found an error"}).status_code == 403
         role = "Workspace Manager"
         record["author_id"] = "manager"

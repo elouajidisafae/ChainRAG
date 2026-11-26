@@ -197,3 +197,11 @@ def list_workspace_documents(workspace_id: str):
         return fabric_client.fabric_list_workspace_documents(workspace_id)
     except Exception as exc:
         raise HTTPException(502, detail=str(exc)) from exc
+
+
+@app.get("/fabric/documents/{doc_id}/versions")
+def list_document_versions(doc_id: str):
+    try:
+        return fabric_client.fabric_list_document_versions(doc_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc

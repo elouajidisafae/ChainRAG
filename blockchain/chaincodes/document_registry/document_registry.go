@@ -136,6 +136,39 @@ func (s *SmartContract) GetDocumentVersion(ctx contractapi.TransactionContextInt
 	return &doc, nil
 }
 
+type DocumentVersion struct {
+	Document  Document `json:"document"`
+	IsCurrent bool     `json:"is_current"`
+}
+
+func (s *SmartContract) ListDocumentVersions(ctx contractapi.TransactionContextInterface, docID string) ([]DocumentVersion, error) {
+	current, err := s.GetDocument(ctx, docID)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := ctx.GetStub().GetStateByPartialCompositeKey("documentVersion", []string{docID})
+	if err != nil {
+		return nil, err
+	}
+	defer entries.Close()
+
+	versions := []DocumentVersion{{Document: *current, IsCurrent: true}}
+	for entries.HasNext() {
+		entry, err := entries.Next()
+		if err != nil {
+			return nil, err
+		}
+		var version Document
+		if err := json.Unmarshal(entry.Value, &version); err != nil {
+			return nil, err
+		}
+		if version.DocID == docID && version.WorkspaceID == current.WorkspaceID && version.Version != current.Version {
+			versions = append(versions, DocumentVersion{Document: version})
+		}
+	}
+	return versions, nil
+}
+
 func (s *SmartContract) ActivateDocumentVersion(ctx contractapi.TransactionContextInterface, docID, version, validatorID, comment string) error {
 	active, err := s.GetDocument(ctx, docID)
 	if err != nil {
