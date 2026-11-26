@@ -345,3 +345,7 @@ h1, h2, h3, p { margin: 0; }
 .service-unavailable { background: #41292a; color: #ffada8; }
 .service-not_ready { background: #392d1d; color: #f7d38f; }
 .service-not_checked { background: #26323c; color: #b2c1cc; }
+
+.audit-proof { margin-top: 14px; font-size: 13px; color: var(--accent); }
+.audit-proof summary { cursor: pointer; }
+.audit-proof pre { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }

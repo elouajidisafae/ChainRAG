@@ -12,6 +12,7 @@ from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, Up
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, SecretStr, TypeAdapter
 
+from audit.signed_integrity import AuditChallenge, VerificationRequest, canonical_bytes, load_verifier_key, verify_attestation
 from backend.maintenance import ServiceCheck, collect_service_checks
 
 from chainrag_rag.adapters.fabric_status import FabricDocumentStatus
@@ -382,6 +383,42 @@ def create_app() -> FastAPI:
                 return fetch_workspaces(gateway, user_id)
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not load workspaces from Fabric.") from exc
+
+    @app.post("/workspaces/{workspace_id}/audit/documents/{doc_id}/versions/{version}")
+    def audit_document_version(
+        workspace_id: str, doc_id: str, version: int, request: AuditChallenge, user_id: str = Depends(require_user),
+    ):
+        if history is None:
+            raise HTTPException(403, "Audit requires an authenticated account.")
+        verifier_url = os.environ.get("CHAINRAG_AUDIT_VERIFIER_URL", "")
+        token = os.environ.get("CHAINRAG_AUDIT_SERVICE_TOKEN", "")
+        public_key = os.environ.get("CHAINRAG_AUDIT_PUBLIC_KEY", "")
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
+                require_document_role(gateway, workspace_id, user_id, "Auditor")
+                record = fetch_version(gateway, workspace_id, doc_id, version)
+            if not verifier_url or not token or not public_key:
+                raise HTTPException(503, "The integrity verifier is not configured.")
+            metadata = history.workspace_uploads(workspace_id)
+            filename = metadata.get((doc_id, str(version)), {}).get("filename") or request.filename
+            if not filename or not filename.strip() or not 0 < version < 2**53:
+                raise HTTPException(422, "Enter the original file name and a valid document version.")
+            verification = VerificationRequest(
+                workspace_id=workspace_id, doc_id=doc_id, version=version, auditor_id=user_id,
+                nonce=request.nonce, filename=filename,
+            )
+            key = load_verifier_key(public_key)
+            if not history.claim_audit_nonce(user_id, request.nonce):
+                raise HTTPException(409, "This audit challenge has already been used.")
+            with httpx.Client(base_url=verifier_url, timeout=75) as verifier:
+                envelope = verifier.post("/verify", json=verification.model_dump(), headers={
+                    "Authorization": f"Bearer {token}",
+                }).raise_for_status().json()
+            scope = {**verification.binding(), "fabric_state_sha256": sha256_hex(canonical_bytes(record))}
+            verify_attestation(envelope, scope, key)
+            return {"attestation": envelope["attestation"], "signature": envelope["signature"]}
+        except (httpx.HTTPError, ImportError, TypeError, ValueError, OSError) as exc:
+            raise HTTPException(502, "The version could not be verified against Fabric.") from exc
 
     @app.get("/workspaces/{workspace_id}/members", response_model=WorkspaceMembersList)
     def workspace_members(workspace_id: str, user_id: str = Depends(require_user)):

@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
     user_id text NOT NULL REFERENCES chat_users(user_id) ON DELETE CASCADE,
     expires_at timestamptz NOT NULL
 );
+CREATE TABLE IF NOT EXISTS audit_challenges (
+    auditor_id text NOT NULL REFERENCES chat_users(user_id),
+    nonce text NOT NULL,
+    PRIMARY KEY (auditor_id, nonce)
+);
 CREATE TABLE IF NOT EXISTS conversations (
     id uuid PRIMARY KEY,
     owner_user_id text NOT NULL REFERENCES chat_users(user_id),
@@ -167,6 +172,13 @@ class HistoryStore:
         if token:
             with self.connect() as db:
                 db.execute("DELETE FROM chat_sessions WHERE token_hash = %s", (token_digest(token),))
+
+    def claim_audit_nonce(self, auditor_id: str, nonce: str) -> bool:
+        with self.connect() as db:
+            return db.execute("""
+                INSERT INTO audit_challenges (auditor_id, nonce) VALUES (%s, %s)
+                ON CONFLICT DO NOTHING RETURNING nonce
+            """, (auditor_id, nonce)).fetchone() is not None
 
     def list_conversations(self, user_id: str, workspace_id: str) -> list[dict]:
         with self.connect() as db:

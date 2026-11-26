@@ -12,7 +12,7 @@ ChainRAG associe un RAG documentaire à Hyperledger Fabric et IPFS. Fabric déci
 | [backend/](backend) | API applicative de dépôt et vérification du document avant son inscription dans Fabric. |
 | [frontend/](frontend) | Interface de chat React en anglais avec consultation des sources. |
 | [rag/](rag) | Pipeline RAG, tests et démonstration sur le réseau réel. |
-| [audit/org2/](audit/org2) | Vérificateur CLI pour lire le registre via le pair Org2. |
+| [audit/](audit/README.md) | Audit d’intégrité par version, attestations signées et vérification via Org2. |
 | [docs/](docs) | Documentation de l’architecture et du démarrage. |
 
 Le dossier local `fabric/` contient les binaires et les fichiers générés du réseau de test. Il reste à la racine du dépôt. Les scripts IPFS gardent le nom de projet Compose `ipfs` pour retrouver les volumes existants.
