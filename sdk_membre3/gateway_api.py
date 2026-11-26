@@ -1,6 +1,6 @@
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import ipfs_client
 import fabric_client
 
@@ -14,6 +14,12 @@ class RegisterDocPayload(BaseModel):
     workspace_id: str
     author_id: str
     version: str = "1.0"
+
+
+class RegisterMerkleDocPayload(RegisterDocPayload):
+    merkle_root: str
+    merkle_format: str
+    chunk_count: int = Field(gt=0, strict=True)
 
 
 class ValidateDocPayload(BaseModel):
@@ -67,6 +73,14 @@ def register_doc(req: RegisterDocPayload):
         return fabric_client.fabric_register_document(
             req.doc_id, req.sha256_hash, req.ipfs_cid, req.workspace_id, req.author_id, req.version
         )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/fabric/documents/register-with-merkle")
+def register_merkle_doc(req: RegisterMerkleDocPayload):
+    try:
+        return fabric_client.fabric_register_document_with_merkle(**req.model_dump())
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 

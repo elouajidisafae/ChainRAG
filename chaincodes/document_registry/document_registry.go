@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/hyperledger/fabric-contract-api-go/contractapi"
@@ -24,6 +26,9 @@ type Document struct {
 	ValidationTimestamp string `json:"validation_timestamp"`
 	ValidationComment   string `json:"validation_comment"`
 	CreatedAt           string `json:"created_at"`
+	MerkleRoot          string `json:"merkle_root"`
+	MerkleFormat        string `json:"merkle_format"`
+	ChunkCount          uint64 `json:"chunk_count"`
 }
 
 type HistoryQueryResult struct {
@@ -34,6 +39,19 @@ type HistoryQueryResult struct {
 }
 
 func (s *SmartContract) RegisterDocument(ctx contractapi.TransactionContextInterface, docID string, sha256Hash string, ipfsCID string, workspaceID string, version string, authorID string) error {
+	return s.register(ctx, docID, sha256Hash, ipfsCID, workspaceID, version, authorID, "", "", 0)
+}
+
+func (s *SmartContract) RegisterDocumentWithMerkle(ctx contractapi.TransactionContextInterface, docID string, sha256Hash string, ipfsCID string, workspaceID string, version string, authorID string, root string, format string, count string) error {
+	digest, hashErr := hex.DecodeString(root)
+	chunkCount, countErr := strconv.ParseUint(count, 10, 53)
+	if hashErr != nil || len(digest) != 32 || countErr != nil || chunkCount == 0 || format != "chainrag-chunks-v1" {
+		return fmt.Errorf("manifeste Merkle invalide")
+	}
+	return s.register(ctx, docID, sha256Hash, ipfsCID, workspaceID, version, authorID, hex.EncodeToString(digest), format, chunkCount)
+}
+
+func (s *SmartContract) register(ctx contractapi.TransactionContextInterface, docID string, sha256Hash string, ipfsCID string, workspaceID string, version string, authorID string, root string, format string, count uint64) error {
 	exists, err := s.DocumentExists(ctx, docID)
 	if err != nil {
 		return err
@@ -60,6 +78,9 @@ func (s *SmartContract) RegisterDocument(ctx contractapi.TransactionContextInter
 		ValidationTimestamp: "",
 		ValidationComment:   "",
 		CreatedAt:           formattedTime,
+		MerkleRoot:          root,
+		MerkleFormat:        format,
+		ChunkCount:          count,
 	}
 
 	docJSON, err := json.Marshal(doc)

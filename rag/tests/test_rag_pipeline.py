@@ -4,6 +4,7 @@ import io
 import pytest
 
 from chainrag_rag.config import Settings
+from chainrag_rag.contracts.chunk_merkle import FORMAT
 from chainrag_rag.contracts.enums import ScanVerdict, Severity
 from chainrag_rag.embeddings import HashingEmbedder
 from chainrag_rag.evaluation.metrics import (evaluate, keyword_score, load_qa, precision_at_k,
@@ -298,8 +299,13 @@ def test_fabric_status_is_checked_again_before_generation(env, monkeypatch):
 
     settings, embedder, store, pipeline = env
     doc_id = "DOC_TEST_FABRIC"
-    pipeline.ingest_bytes(CLEAN.encode(), "conges.txt", "ws1", doc_id=doc_id)
-    record = {"doc_id": doc_id, "workspace_id": "ws1", "status": "APPROVED"}
+    indexed = pipeline.ingest_bytes(CLEAN.encode(), "conges.txt", "ws1", doc_id=doc_id)
+    root, _ = indexed.chunk_proofs()
+    record = {
+        "doc_id": doc_id, "workspace_id": "ws1", "status": "APPROVED",
+        "version": str(indexed.version), "merkle_root": root,
+        "merkle_format": FORMAT, "chunk_count": len(indexed.chunks),
+    }
 
     def gateway(request):
         if request.url.path == "/fabric/permissions/check":
@@ -323,6 +329,18 @@ def test_fabric_status_is_checked_again_before_generation(env, monkeypatch):
         graph = RagGraph(replace(settings, fabric_gateway_url="http://localhost:8001"), embedder, store, llm)
         question = "Combien de jours de congés payés ?"
         assert graph.ask(question, workspace_id="ws1", user_id="member").status == AnswerStatus.ANSWERED
+        for chunk in indexed.chunks:
+            store.client.set_payload(store.collection, {"text": chunk.text + " modifié"}, [chunk.chunk_id])
+        assert graph.ask(question, workspace_id="ws1", user_id="member").status == AnswerStatus.NO_CONTEXT
+        for chunk in indexed.chunks:
+            store.client.set_payload(store.collection, {"text": chunk.text}, [chunk.chunk_id])
+
+        record["version"] = "2"
+        assert graph.ask(question, workspace_id="ws1", user_id="member").status == AnswerStatus.NO_CONTEXT
+        record["version"] = str(indexed.version)
+        del record["merkle_root"]
+        assert graph.ask(question, workspace_id="ws1", user_id="member").status == AnswerStatus.NO_CONTEXT
+        record["merkle_root"] = root
         assert graph.ask(question, user_id="member").status == AnswerStatus.NO_CONTEXT
         assert graph.ask(question, workspace_id="ws1").status == AnswerStatus.NO_CONTEXT
         for user_id in ("outsider", "offline", "malformed"):

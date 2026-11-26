@@ -73,6 +73,17 @@ def fabric_register_document(doc_id: str, sha256_hash: str, ipfs_cid: str, works
     return {**res, "doc_id": doc_id, "status": "PENDING", "tx_id": tx_id}
 
 
+def fabric_register_document_with_merkle(
+    doc_id: str, sha256_hash: str, ipfs_cid: str, workspace_id: str, author_id: str,
+    version: str, merkle_root: str, merkle_format: str, chunk_count: int,
+) -> dict:
+    res = _invoke("document_registry", "RegisterDocumentWithMerkle", [
+        doc_id, sha256_hash, ipfs_cid, workspace_id, version, author_id,
+        merkle_root, merkle_format, chunk_count,
+    ])
+    return {**res, "doc_id": doc_id, "status": "PENDING"}
+
+
 def fabric_validate_document(doc_id: str, validator_id: str, decision: str, comment: str) -> dict:
     res = _invoke("document_registry", "ValidateDocument", [doc_id, validator_id, decision, comment])
     doc = fabric_get_document(doc_id)

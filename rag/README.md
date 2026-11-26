@@ -93,13 +93,13 @@ Le graphe consulte la passerelle après la recherche et l’ajout des passages v
 
 Pour un essai en ligne de commande, utilisez `--user-id` avec un membre du workspace. Le script `python scripts/test_rag_fabric_reel.py` crée un workspace et un document de démonstration, puis compare un membre autorisé et un utilisateur hors workspace avant de révoquer le document. Il utilise un LLM factice et laisse des entrées de test dans Fabric.
 
-L’identifiant fourni est déclaratif pour ces essais. L’interface de démonstration doit être reliée à un backend qui transmet l’identité de la session authentifiée pour utiliser le contrôle Fabric. Les preuves d’intégrité des chunks restent à intégrer.
+L’identifiant fourni est déclaratif pour ces essais. L’interface de démonstration doit être reliée à un backend qui transmet l’identité de la session authentifiée pour utiliser le contrôle Fabric. Le mode Fabric exige aussi une preuve Merkle valide pour chaque chunk.
 
 Le test ci-dessous utilise une passerelle HTTP simulée et un LLM factice.
 
     python -m pytest -q -k fabric_status
 
-## Proposition de format pour les preuves Merkle
+## Preuves Merkle
 
 Le format `chainrag-chunks-v1` lie chaque feuille au document, à sa version et à sa position. Pour calculer la feuille, encoder le tableau JSON `[format, doc_id, version_id, chunk_index, text]` en UTF-8, sans espaces de séparation, avec les caractères Unicode non échappés lorsque JSON le permet. Calculer SHA-256 sur l’octet `00` suivi de ce JSON. Le texte est celui du chunk vérifié, sans transformation supplémentaire.
 
@@ -109,4 +109,13 @@ Le [vecteur de référence](tests/test_chunk_merkle.py) fixe les entrées et la 
 
     python -m pytest -q -s tests/test_chunk_merkle.py
 
-Ce format est proposé pour validation avec l’équipe. Le manifeste existant suit son format actuel. L’enregistrement de la nouvelle racine dans Fabric et la vérification dans le graphe RAG restent à raccorder.
+Le parcours intégré enregistre la racine, le format et le nombre de chunks avec `POST /fabric/documents/register-with-merkle`. Le champ Fabric `version` est l’identifiant de version utilisé dans les feuilles, actuellement la représentation décimale de la version entière du RAG. Qdrant conserve les preuves individuelles, et le graphe vérifie le texte retrouvé contre le manifeste Fabric avant de construire le prompt. Le manifeste historique du RAG garde son format initial. Le registre Fabric conserve une entrée par `doc_id`, la bascule entre plusieurs versions d’un même document reste à implémenter.
+
+Le mode Fabric écarte les documents historiques enregistrés sans racine et les anciens chunks indexés sans preuve. Le mode RAG autonome reste disponible lorsque `FABRIC_GATEWAY_URL` est absente.
+
+Pour mettre à jour un réseau de test où `document_registry` est déjà déployé en version 1.0, séquence 1, exécuter depuis le réseau existant, avec les pairs et l’orderer démarrés :
+
+    cd ~/chainrag/fabric/fabric-samples/test-network
+    ./network.sh deployCC -ccn document_registry -ccp ../../../chaincodes/document_registry -ccl go -c chainrag-channel -ccv 1.1 -ccs 2
+
+Redémarrer ensuite la passerelle Python. Le scénario `python scripts/test_rag_fabric_reel.py` vérifie l’autorisation, le rejet d’un chunk altéré alors que le document est approuvé, puis la révocation.

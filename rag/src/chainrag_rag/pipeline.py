@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Optional
 
 from .config import Settings
+from .contracts.chunk_merkle import ChunkLeaf, build_chunk_proofs
 from .contracts.enums import ScanVerdict
 from .contracts.hashing import merkle_root, sha256_hex
 from .contracts.models import ScanReport
@@ -43,6 +44,12 @@ class IngestResult:
     chunk_manifest_hash: str = ""
     metadata: dict = field(default_factory=dict)
     indexed_chunks: int = 0
+
+    def chunk_proofs(self) -> tuple[str, list[list[str]]]:
+        return build_chunk_proofs([
+            ChunkLeaf(chunk.doc_id, str(chunk.version), chunk.chunk_index, chunk.text)
+            for chunk in self.chunks
+        ])
 
     def summary(self) -> str:
         head = (f"{self.filename} → {self.status.value} | doc_id={self.doc_id} v{self.version} "
@@ -83,7 +90,8 @@ class IngestionPipeline:
 
     def _index(self, r: IngestResult, extra: dict) -> int:
         vectors = self.embedder.embed_documents([c.text for c in r.chunks])
-        return self.store.replace_document(r.chunks, vectors, r.workspace_id, r.filename, extra)
+        _, proofs = r.chunk_proofs()
+        return self.store.replace_document(r.chunks, vectors, r.workspace_id, r.filename, extra, proofs=proofs)
 
     def ingest_bytes(self, data: bytes, filename: str, workspace_id: str, doc_id: str | None = None,
                      version: int = 1) -> IngestResult:

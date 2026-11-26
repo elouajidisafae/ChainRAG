@@ -3,6 +3,9 @@ from urllib.parse import quote
 
 import httpx
 
+from ..contracts.chunk_merkle import FORMAT, ChunkLeaf, verify_chunk_proof
+from ..vectorstore import RetrievedChunk
+
 
 class FabricDocumentStatus:
     def __init__(self, base_url: str):
@@ -16,13 +19,33 @@ class FabricDocumentStatus:
         })
         return record.get("allowed") is True
 
-    def is_approved(self, doc_id: str, workspace_id: str) -> bool:
+    def approved_manifest(self, doc_id: str, workspace_id: str) -> dict:
         record = self._get(f"/fabric/documents/{quote(doc_id, safe='')}")
-        return (
+        if (
             record.get("doc_id") == doc_id
             and record.get("workspace_id") == workspace_id
             and record.get("status") == "APPROVED"
-        )
+            and record.get("merkle_format") == FORMAT
+            and isinstance(record.get("merkle_root"), str)
+            and type(record.get("chunk_count")) is int
+        ):
+            return record
+        return {}
+
+    @staticmethod
+    def verifies_chunk(chunk: RetrievedChunk, manifest: dict) -> bool:
+        version = str(chunk.version)
+        if (
+            not manifest
+            or chunk.workspace_id != manifest["workspace_id"]
+            or version != manifest.get("version")
+            or not isinstance(chunk.merkle_proof, list)
+            or type(chunk.chunk_index) is not int
+            or not isinstance(chunk.text, str)
+        ):
+            return False
+        leaf = ChunkLeaf(chunk.doc_id, version, chunk.chunk_index, chunk.text)
+        return verify_chunk_proof(leaf, chunk.merkle_proof, manifest["chunk_count"], manifest["merkle_root"])
 
     def _get(self, path: str, params: dict[str, str] | None = None) -> dict:
         try:

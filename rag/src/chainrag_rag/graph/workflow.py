@@ -214,12 +214,16 @@ class RagGraph:
             workspace_id = st.get("workspace_id")
             if not workspace_id:
                 return {"hits": [], "refusal": AnswerStatus.NO_CONTEXT.value}
-            approved = {
-                doc_id for doc_id in dict.fromkeys(chunk.doc_id for chunk in ordered)
-                if self.fabric.is_approved(doc_id, workspace_id)
+            manifests = {
+                doc_id: self.fabric.approved_manifest(doc_id, workspace_id)
+                for doc_id in dict.fromkeys(chunk.doc_id for chunk in ordered)
             }
-            ordered = [chunk for chunk in ordered if chunk.doc_id in approved]
-            hits = [chunk for chunk in hits if chunk.doc_id in approved]
+            ordered = [
+                chunk for chunk in ordered
+                if self.fabric.verifies_chunk(chunk, manifests[chunk.doc_id])
+            ]
+            verified_ids = {chunk.chunk_id for chunk in ordered}
+            hits = [chunk for chunk in hits if chunk.chunk_id in verified_ids]
             if not ordered:
                 return {"hits": [], "refusal": AnswerStatus.NO_CONTEXT.value}
         context, used = build_context(ordered, self.s.max_context_chars)

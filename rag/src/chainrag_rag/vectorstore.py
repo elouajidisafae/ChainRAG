@@ -26,6 +26,7 @@ class RetrievedChunk:
     page_end: Optional[int]
     text: str
     chunk_hash: str
+    merkle_proof: list[str] | None = None
 
 
 class QdrantStore:
@@ -78,17 +79,21 @@ class QdrantStore:
 
     # ---- écriture ----
     def upsert_chunks(self, chunks: Sequence[Chunk], vectors: Sequence[Sequence[float]], workspace_id: str,
-                      filename: str, extra: dict | None = None) -> int:
+                      filename: str, extra: dict | None = None, *,
+                      proofs: Sequence[list[str]] | None = None) -> int:
         if len(chunks) != len(vectors):
             raise VectorStoreError("nombre de vecteurs différent du nombre de chunks")
+        if proofs is not None and len(proofs) != len(chunks):
+            raise VectorStoreError("nombre de preuves différent du nombre de chunks")
         now = datetime.now(timezone.utc).isoformat()
         points = [
             self._m.PointStruct(id=c.chunk_id, vector=list(v), payload={
                 "workspace_id": workspace_id, "doc_id": c.doc_id, "version": c.version, "filename": filename,
                 "chunk_id": c.chunk_id, "chunk_index": c.chunk_index, "page_start": c.page_start,
                 "page_end": c.page_end, "char_start": c.char_start, "char_end": c.char_end,
-                "chunk_hash": c.chunk_hash, "text": c.text, "indexed_at": now, **(extra or {})})
-            for c, v in zip(chunks, vectors)
+                "chunk_hash": c.chunk_hash, "text": c.text, "indexed_at": now, **(extra or {}),
+                "merkle_proof": proofs[index] if proofs is not None else None})
+            for index, (c, v) in enumerate(zip(chunks, vectors))
         ]
         try:
             for i in range(0, len(points), 128):
@@ -107,11 +112,11 @@ class QdrantStore:
         return n
 
     def replace_document(self, chunks: Sequence[Chunk], vectors, workspace_id: str, filename: str,
-                         extra: dict | None = None) -> int:
+                         extra: dict | None = None, *, proofs: Sequence[list[str]] | None = None) -> int:
         """Ré-indexation : supprime toutes les anciennes versions du document puis réécrit."""
         if chunks:
             self.delete_document(chunks[0].doc_id, workspace_id)
-        return self.upsert_chunks(chunks, vectors, workspace_id, filename, extra)
+        return self.upsert_chunks(chunks, vectors, workspace_id, filename, extra, proofs=proofs)
 
     # ---- lecture ----
     def _filter(self, workspace_id: str | None, doc_ids: Sequence[str] | None):
@@ -138,7 +143,7 @@ class QdrantStore:
             out.append(RetrievedChunk(score=float(p.score), chunk_id=d["chunk_id"], doc_id=d["doc_id"], version=d["version"],
                                       filename=d["filename"], workspace_id=d["workspace_id"], chunk_index=d["chunk_index"],
                                       page_start=d.get("page_start"), page_end=d.get("page_end"), text=d["text"],
-                                      chunk_hash=d["chunk_hash"]))
+                                      chunk_hash=d["chunk_hash"], merkle_proof=d.get("merkle_proof")))
         return out
 
     def get_chunks(self, doc_id: str, indices: Sequence[int], workspace_id: str | None = None) -> list[RetrievedChunk]:
@@ -158,7 +163,7 @@ class QdrantStore:
             out.append(RetrievedChunk(score=0.0, chunk_id=d["chunk_id"], doc_id=d["doc_id"], version=d["version"],
                                       filename=d["filename"], workspace_id=d["workspace_id"], chunk_index=d["chunk_index"],
                                       page_start=d.get("page_start"), page_end=d.get("page_end"), text=d["text"],
-                                      chunk_hash=d["chunk_hash"]))
+                                      chunk_hash=d["chunk_hash"], merkle_proof=d.get("merkle_proof")))
         return sorted(out, key=lambda c: c.chunk_index)
 
     def import_from_collection(self, old_collection: str, embed_documents, batch: int = 64) -> int:
