@@ -142,3 +142,7 @@ def fabric_get_document_version(doc_id: str, version: str) -> dict:
 
 def fabric_list_user_workspaces(user_id: str) -> list[dict]:
     return _query("workspace_governance", "ListUserWorkspaces", [user_id])
+
+
+def fabric_list_workspace_documents(workspace_id: str) -> list[dict]:
+    return _query("document_registry", "ListWorkspaceDocuments", [workspace_id])

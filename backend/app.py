@@ -39,6 +39,19 @@ class ImportedDocument(BaseModel):
     chunk_count: int
 
 
+class DocumentListItem(BaseModel):
+    doc_id: str
+    version: str
+    status: str
+    created_at: str
+    filename: str | None = None
+    scan_verdict: str | None = None
+
+
+class RejectionRequest(BaseModel):
+    comment: str = Field(min_length=1, max_length=1000)
+
+
 class ApprovalRequest(BaseModel):
     filename: str = Field(min_length=1, max_length=255)
     comment: str = Field(default="", max_length=1000)
@@ -233,6 +246,31 @@ def create_app() -> FastAPI:
                 }
         return conversation
 
+    @app.get("/workspaces/{workspace_id}/documents", response_model=list[DocumentListItem])
+    def list_documents(workspace_id: str, user_id: str = Depends(require_user)):
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
+                require_role(gateway, workspace_id, user_id, "Document Manager")
+                records = gateway.get("/fabric/documents", params={
+                    "workspace_id": workspace_id,
+                }).raise_for_status().json()
+            if not isinstance(records, list):
+                raise ValueError("Invalid document list")
+            metadata = history.workspace_uploads(workspace_id) if history is not None else {}
+            documents = []
+            for record in records:
+                if not isinstance(record, dict) or record.get("workspace_id") != workspace_id:
+                    continue
+                saved = metadata.get((record.get("doc_id"), record.get("version")), {})
+                documents.append(DocumentListItem(
+                    doc_id=record.get("doc_id"), version=record.get("version"),
+                    status=record.get("status"), created_at=record.get("created_at"),
+                    filename=saved.get("filename"), scan_verdict=saved.get("scan_verdict"),
+                ))
+            return sorted(documents, key=lambda doc: (doc.created_at, doc.doc_id), reverse=True)
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Could not load documents from Fabric.") from exc
+
     @app.post(
         "/workspaces/{workspace_id}/documents",
         response_model=ImportedDocument,
@@ -267,6 +305,9 @@ def create_app() -> FastAPI:
                 stored = gateway.get(f"/ipfs/download/{quote(cid, safe='')}").raise_for_status()
                 if sha256_hex(stored.content) != prepared.sha256:
                     raise HTTPException(502, "L’empreinte du fichier relu depuis IPFS ne correspond pas.")
+
+                if history is not None:
+                    history.save_upload(workspace_id, doc_id, str(prepared.version), prepared.filename, prepared.report.verdict.value)
 
                 registration = gateway.post("/fabric/documents/register-with-merkle", json={
                     "doc_id": doc_id,
@@ -358,6 +399,50 @@ def create_app() -> FastAPI:
             doc_id=doc_id, workspace_id=workspace_id, version=1, status="APPROVED",
             indexed_chunks=len(stored_chunks),
         )
+
+    @app.get("/workspaces/{workspace_id}/documents/{doc_id}/file")
+    def review_file(workspace_id: str, doc_id: str, user_id: str = Depends(require_user)):
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
+                require_role(gateway, workspace_id, user_id, "Workspace Manager")
+                record = fetch_document(gateway, workspace_id, doc_id)
+                cid = record.get("ipfs_cid")
+                if not isinstance(cid, str) or not cid:
+                    raise HTTPException(404, "No file is registered for this document.")
+                file_response = gateway.get(f"/ipfs/download/{quote(cid, safe='')}").raise_for_status()
+                if sha256_hex(file_response.content) != record.get("sha256_hash"):
+                    raise HTTPException(502, "The file did not match the registered fingerprint.")
+            metadata = history.workspace_uploads(workspace_id) if history is not None else {}
+            filename = metadata.get((doc_id, record.get("version")), {}).get("filename") or f"{doc_id}.bin"
+            return Response(
+                file_response.content, media_type="application/octet-stream",
+                headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}"},
+            )
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Could not retrieve the verified file.") from exc
+
+    @app.post("/workspaces/{workspace_id}/documents/{doc_id}/reject")
+    def reject_document(workspace_id: str, doc_id: str, request: RejectionRequest, user_id: str = Depends(require_user)):
+        comment = request.comment.strip()
+        if not comment:
+            raise HTTPException(422, "A rejection reason is required.")
+        try:
+            with approval_lock, httpx.Client(base_url=gateway_url, timeout=60) as gateway:
+                require_role(gateway, workspace_id, user_id, "Workspace Manager")
+                record = fetch_document(gateway, workspace_id, doc_id)
+                if record.get("status") != "PENDING" or record.get("version") != "1":
+                    raise HTTPException(409, "Only a pending first version can be rejected here.")
+                result = gateway.post("/fabric/documents/validate", json={
+                    "doc_id": doc_id, "validator_id": user_id, "decision": "REJECT", "comment": comment,
+                }).raise_for_status().json()
+                confirmed = result.get("document") if isinstance(result, dict) else None
+                if not isinstance(confirmed, dict) or any(confirmed.get(key) != value for key, value in {
+                    "doc_id": doc_id, "workspace_id": workspace_id, "version": "1", "status": "REJECTED",
+                }.items()):
+                    raise HTTPException(502, "Fabric did not confirm the rejection.")
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Could not record the rejection in Fabric.") from exc
+        return {"doc_id": doc_id, "status": "REJECTED"}
 
     @app.post("/workspaces/{workspace_id}/chat", response_model=ChatResponse)
     def chat(workspace_id: str, request: ChatRequest, user_id: str = Depends(require_user)) -> ChatResponse:

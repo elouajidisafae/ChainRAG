@@ -199,10 +199,38 @@ func checkNewVersion(active *Document, version string) error {
 	return nil
 }
 
+func (s *SmartContract) ListWorkspaceDocuments(ctx contractapi.TransactionContextInterface, workspaceID string) ([]Document, error) {
+	entries, err := ctx.GetStub().GetStateByRange("", "")
+	if err != nil {
+		return nil, err
+	}
+	defer entries.Close()
+
+	documents := make([]Document, 0)
+	for entries.HasNext() {
+		entry, err := entries.Next()
+		if err != nil {
+			return nil, err
+		}
+		var doc Document
+		if err := json.Unmarshal(entry.Value, &doc); err != nil {
+			return nil, err
+		}
+		if doc.DocID == entry.Key && doc.WorkspaceID == workspaceID {
+			documents = append(documents, doc)
+		}
+	}
+	return documents, nil
+}
+
 func (s *SmartContract) ValidateDocument(ctx contractapi.TransactionContextInterface, docID string, validatorID string, decision string, comment string) error {
 	doc, err := s.GetDocument(ctx, docID)
 	if err != nil {
 		return err
+	}
+
+	if doc.Status != "PENDING" {
+		return fmt.Errorf("le document doit etre PENDING pour etre valide ou rejete")
 	}
 
 	txTimestamp, err := ctx.GetStub().GetTxTimestamp()

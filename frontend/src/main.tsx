@@ -5,6 +5,7 @@ import {
   ArrowUp, ArrowUpRight, BookOpen, CircleHelp, FileSearch, FileText, Layers3,
   Link2, LoaderCircle, MessageSquare, Plus, ShieldCheck, X,
 } from 'lucide-react';
+import { DocumentList } from './DocumentList';
 import { Documents } from './Documents';
 import './styles.css';
 
@@ -122,10 +123,14 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
   const [workspacesLoading, setWorkspacesLoading] = useState(session.history_enabled);
   const [workspaceError, setWorkspaceError] = useState('');
   const activeWorkspace = availableWorkspaces.find((item) => item.workspace_id === workspace);
-  const [view, setView] = useState<'chat' | 'documents'>('chat');
+  const [view, setView] = useState<'chat' | 'documents' | 'review'>('chat');
   const [uploading, setUploading] = useState(false);
   const canUpload = activeWorkspace && ['Document Manager', 'Workspace Manager', 'System Administrator'].includes(activeWorkspace.role);
+  const canReview = activeWorkspace && ['Workspace Manager', 'System Administrator'].includes(activeWorkspace.role);
   const showDocuments = view === 'documents' && Boolean(canUpload);
+  const showReview = view === 'review' && Boolean(canReview);
+  const showChat = !showDocuments && !showReview;
+  const [documentsRevision, setDocumentsRevision] = useState(0);
   const [workspaceDraft, setWorkspaceDraft] = useState(defaultWorkspace);
   const [editingWorkspace, setEditingWorkspace] = useState(false);
   const [question, setQuestion] = useState('');
@@ -320,7 +325,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
   const sources = sourceTurn?.answer?.sources ?? [];
 
   return (
-    <div className={`shell ${panelOpen && !showDocuments ? '' : 'sources-closed'}`}>
+    <div className={`shell ${panelOpen && showChat ? '' : 'sources-closed'}`}>
       <aside className="sidebar">
         <div className="brand"><span className="brand-icon"><Link2 size={21} /></span><span>Chain<span className="accent">RAG</span></span></div>
         <div className="workspace-section">
@@ -350,10 +355,12 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
         </div>
         {canUpload && (
           <nav className="workspace-nav" aria-label="Workspace navigation">
-            <button className="outline-button" disabled={pending || uploading} aria-current={!showDocuments ? 'page' : undefined}
+            <button className="outline-button" disabled={pending || uploading} aria-current={showChat ? 'page' : undefined}
               onClick={() => setView('chat')}><MessageSquare size={16} /> Chat</button>
             <button className="outline-button" disabled={pending || uploading} aria-current={showDocuments ? 'page' : undefined}
               onClick={() => setView('documents')}><FileText size={16} /> Documents</button>
+            {canReview && <button className="outline-button" disabled={pending || uploading} aria-current={showReview ? 'page' : undefined}
+              onClick={() => setView('review')}><ShieldCheck size={16} /> Review</button>}
           </nav>
         )}
         <button className="new-chat" disabled={pending || uploading || !workspace} onClick={() => openChat(null)}><Plus size={18} /> New chat</button>
@@ -374,9 +381,18 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
         <div className="sidebar-footer"><ShieldCheck size={18} /><span>Sources checked before generation</span></div>
       </aside>
 
-      {showDocuments ? <main className="main">
+      {showReview ? <main className="main">
+        <header className="topbar"><div className="topbar-title"><ShieldCheck size={18} /><h1>Review</h1></div></header>
+        <div className="documents-content">
+          <DocumentList key={workspace} workspace={workspace} review revision={documentsRevision} onBusy={setUploading} />
+        </div>
+      </main> : showDocuments ? <main className="main">
         <header className="topbar"><div className="topbar-title"><FileText size={18} /><h1>Documents</h1></div></header>
-        <Documents key={workspace} workspace={workspace} workspaceName={activeWorkspace?.name ?? workspace} onUploading={setUploading} />
+        <div className="documents-content">
+          <Documents key={workspace} workspace={workspace} workspaceName={activeWorkspace?.name ?? workspace}
+            onUploading={setUploading} onUploaded={() => setDocumentsRevision((value) => value + 1)} />
+          <DocumentList key={`list-${workspace}`} workspace={workspace} revision={documentsRevision} onBusy={setUploading} />
+        </div>
       </main> : <main className="main">
         <header className="topbar">
           <div className="topbar-title"><MessageSquare size={18} /><h1>Document chat</h1></div>
@@ -434,7 +450,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
         </form>
       </main>}
 
-      {panelOpen && !showDocuments && <aside id="sources" className="source-panel" aria-label="Sources">
+      {panelOpen && showChat && <aside id="sources" className="source-panel" aria-label="Sources">
         <header className="panel-heading"><div><BookOpen size={17} /><h2>Sources</h2></div><button className="icon-button" aria-label="Close sources" onClick={() => setPanelOpen(false)}><X size={18} /></button></header>
         {sources.length === 0 ? <div className="source-empty">
           <span className="source-icon"><FileText size={23} /></span>

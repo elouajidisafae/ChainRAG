@@ -25,6 +25,11 @@ def test_private_history_on_postgresql(monkeypatch):
     store.initialize()
     store.set_password(alice, password)
     store.set_password(bob, password)
+    doc_id = f"DOC_{uuid4().hex}"
+    store.save_upload("WS_TEST", doc_id, "1", "policy.txt", "CLEAN")
+    assert store.workspace_uploads("WS_TEST")[(doc_id, "1")]["filename"] == "policy.txt"
+    assert (doc_id, "2") not in store.workspace_uploads("WS_TEST")
+    assert (doc_id, "1") not in store.workspace_uploads("WS_OTHER")
     access = {alice, bob}
     doc_status = "APPROVED"
     model_calls = []

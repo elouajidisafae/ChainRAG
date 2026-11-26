@@ -26,10 +26,11 @@ function uploadError(status: number) {
   return 'The upload failed. Try again.';
 }
 
-export function Documents({ workspace, workspaceName, onUploading }: {
+export function Documents({ workspace, workspaceName, onUploading, onUploaded }: {
   workspace: string;
   workspaceName: string;
   onUploading: (pending: boolean) => void;
+  onUploaded: () => void;
 }) {
   const inputId = useId();
   const [file, setFile] = useState<File | null>(null);
@@ -68,6 +69,7 @@ export function Documents({ workspace, workspaceName, onUploading }: {
         return;
       }
       setDeposit(result);
+      onUploaded();
       setFile(null);
       form.reset();
     } catch {
@@ -79,7 +81,7 @@ export function Documents({ workspace, workspaceName, onUploading }: {
   }
 
   return (
-    <section className="documents-content" aria-labelledby="upload-heading">
+    <section className="document-upload" aria-labelledby="upload-heading">
       <div className="upload-card">
         <div className="upload-heading">
           <span className="source-icon"><Upload size={19} /></span>

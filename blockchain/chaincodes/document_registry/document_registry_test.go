@@ -61,4 +61,22 @@ func TestRegisterDocumentWithMerkle(t *testing.T) {
 	if old := read("tx9", "GetDocumentVersion", "DOC", "1"); old.Status != "SUPERSEDED" || old.IPFSCID != "cid" {
 		t.Fatalf("ancienne version après bascule : %+v", old)
 	}
+
+	invoke("tx10", "RegisterDocument", "OTHER", "sha256", "cid", "OTHER_WS", "1", "author")
+	invoke("tx11", "RegisterDocument", "PENDING_DOC", "sha256", "cid", "WS", "1", "author")
+	invoke("tx12", "ValidateDocument", "PENDING_DOC", "manager", "REJECT", "reason")
+	var documents []Document
+	if err := json.Unmarshal(invoke("tx13", "ListWorkspaceDocuments", "WS"), &documents); err != nil {
+		t.Fatal(err)
+	}
+	if len(documents) != 2 || documents[0].DocID != "DOC" || documents[0].Version != "2" ||
+		documents[1].DocID != "PENDING_DOC" || documents[1].Status != "REJECTED" {
+		t.Fatalf("liste inattendue : %+v", documents)
+	}
+	rejected := stub.MockInvoke("tx14", [][]byte{
+		[]byte("ValidateDocument"), []byte("PENDING_DOC"), []byte("manager"), []byte("APPROVE"), []byte("retry"),
+	})
+	if rejected.Status == 200 {
+		t.Fatal("une version rejetée doit refuser une approbation directe")
+	}
 }

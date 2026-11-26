@@ -259,8 +259,8 @@ h1, h2, h3, p { margin: 0; }
 .workspace-role { padding-inline: 3px; color: var(--muted); font-size: 11px; }
 @media (max-width: 590px) { .workspace-select { max-width: 40vw; font-size: 11px; } .workspace-role { display: none; } }
 
-.workspace-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
-.workspace-nav .outline-button { justify-content: center; padding: 7px 4px; font-size: 11px; }
+.workspace-nav { display: grid; gap: 5px; }
+.workspace-nav .outline-button { justify-content: flex-start; padding: 7px 9px; font-size: 11px; }
 .workspace-nav [aria-current] { color: var(--accent); border-color: #2a504d; background: #112626; }
 .documents-content { display: grid; align-content: start; gap: 16px; flex: 1; min-height: 0; overflow: auto; padding: clamp(15px, 4vw, 48px); }
 .upload-card { width: min(100%, 630px); padding: clamp(15px, 3vw, 26px); border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
@@ -279,4 +279,20 @@ h1, h2, h3, p { margin: 0; }
 .upload-receipt dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; margin: 16px 0 0; }
 .upload-receipt dd { margin: 6px 0 0; font-size: 13px; overflow-wrap: anywhere; }
 .pending-badge { display: inline-block; padding: 3px 6px; border-radius: 5px; background: #392d1d; color: #f7d38f; }
-@media (max-width: 590px) { .workspace-nav { grid-template-columns: repeat(2, auto); } }
+
+.document-upload { display: grid; gap: 16px; }
+.document-list { width: min(100%, 760px); }
+.document-list > .waiting, .document-list > .error, .decision-notice, .list-empty { margin-top: 15px; font-size: 13px; }
+.list-empty { color: var(--muted); }
+.decision-notice { color: var(--accent); }
+.document-rows { display: grid; list-style: none; padding: 0; margin: 12px 0 0; }
+.document-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 9px; padding: 12px 0; border-top: 1px solid var(--line); font-size: 13px; overflow-wrap: anywhere; }
+.document-row .source-meta { margin-top: 4px; }
+.document-status { color: var(--muted); }
+.review-form { border-top: 1px solid var(--line); padding-top: 15px; }
+.review-form label { display: grid; gap: 5px; color: var(--muted); font-size: 13px; }
+.review-form input, .review-form textarea { width: min(100%, 500px); padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #0c131b; color: inherit; }
+.review-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.review-actions .upload-submit { margin: 0; }
+.review-download { display: inline-flex; align-items: center; gap: 6px; justify-self: start; color: var(--accent); font-size: 13px; }
+@media (max-width: 590px) { .workspace-nav { display: flex; flex-wrap: wrap; } }

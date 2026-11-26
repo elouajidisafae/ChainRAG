@@ -9,6 +9,14 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS document_uploads (
+    workspace_id text NOT NULL,
+    doc_id text NOT NULL,
+    version text NOT NULL,
+    filename text NOT NULL,
+    scan_verdict text NOT NULL,
+    PRIMARY KEY (workspace_id, doc_id, version)
+);
 CREATE TABLE IF NOT EXISTS chat_users (
     user_id text PRIMARY KEY,
     password_hash text NOT NULL
@@ -57,6 +65,20 @@ class HistoryStore:
         with self.connect() as db:
             db.execute("SELECT pg_advisory_xact_lock(493872604)")
             db.execute(SCHEMA)
+
+    def save_upload(self, workspace_id: str, doc_id: str, version: str, filename: str, scan_verdict: str):
+        with self.connect() as db:
+            db.execute("""
+                INSERT INTO document_uploads VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (workspace_id, doc_id, version) DO NOTHING
+            """, (workspace_id, doc_id, version, filename, scan_verdict))
+
+    def workspace_uploads(self, workspace_id: str) -> dict:
+        with self.connect() as db:
+            rows = db.execute("""
+                SELECT doc_id, version, filename, scan_verdict FROM document_uploads WHERE workspace_id = %s
+            """, (workspace_id,)).fetchall()
+        return {(row["doc_id"], row["version"]): row for row in rows}
 
     def set_password(self, user_id: str, password: str):
         salt = secrets.token_bytes(16)

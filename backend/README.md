@@ -150,3 +150,18 @@ cd ~/chainrag/fabric/fabric-samples/test-network
 ```
 
 Restart the Fabric gateway and the application backend, then reload the frontend. Accounts with no active memberships see an empty selector. No database schema change is required.
+
+## Document list and first-version review
+
+The **Documents** view lists the current record of each document in the selected workspace. **Review** shows pending first versions to workspace managers. A reviewer can download the SHA-256-verified original, approve it after the existing Qdrant checks, or reject it with a reason. This review queue covers the first version. Pending later versions continue to use the separate version workflow.
+
+Fabric is the source of document status. PostgreSQL retains the filename and scan verdict for new uploads. For an older upload without stored metadata, the list uses the document ID and approval asks for the original filename, including its extension.
+
+On a network already running document registry version 1.2, sequence 3, deploy the listing and validation changes with both peers and the orderer running:
+
+```bash
+cd ~/chainrag/fabric/fabric-samples/test-network
+./network.sh deployCC -ccn document_registry -ccp ../../../blockchain/chaincodes/document_registry -ccl go -c chainrag-channel -ccv 1.3 -ccs 4
+```
+
+Restart the gateway and application backend after deployment. PostgreSQL creates the metadata table during backend startup.

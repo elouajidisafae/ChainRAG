@@ -189,3 +189,11 @@ def list_user_workspaces(user_id: str):
         return fabric_client.fabric_list_user_workspaces(user_id)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/fabric/documents")
+def list_workspace_documents(workspace_id: str):
+    try:
+        return fabric_client.fabric_list_workspace_documents(workspace_id)
+    except Exception as exc:
+        raise HTTPException(502, detail=str(exc)) from exc
