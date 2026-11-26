@@ -1,0 +1,56 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"testing"
+
+	"github.com/hyperledger/fabric-chaincode-go/shimtest"
+	"github.com/hyperledger/fabric-contract-api-go/contractapi"
+)
+
+func TestListUserWorkspaces(t *testing.T) {
+	chaincode, err := contractapi.NewChaincode(&SmartContract{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := shimtest.NewMockStub("workspace_governance", chaincode)
+	tx := 0
+	invoke := func(values ...string) []byte {
+		t.Helper()
+		tx++
+		args := make([][]byte, len(values))
+		for i, value := range values {
+			args[i] = []byte(value)
+		}
+		result := stub.MockInvoke(fmt.Sprint(tx), args)
+		if result.Status != 200 {
+			t.Fatalf("%s: %s", values[0], result.Message)
+		}
+		return result.Payload
+	}
+
+	invoke("CreateWorkspace", "FIN", "Finance", "alice")
+	invoke("CreateWorkspace", "HR", "Human Resources", "bob")
+	invoke("CreateWorkspace", "OPS", "Operations", "bob")
+	invoke("AddMember", "HR", "alice", "End User")
+	invoke("AddMember", "OPS", "alice", "End User")
+	invoke("RevokeMember", "OPS", "alice")
+	invoke("AddMember", "MISSING", "alice", "End User")
+
+	want := []WorkspaceAccess{
+		{WorkspaceID: "FIN", Name: "Finance", Role: "Workspace Manager"},
+		{WorkspaceID: "HR", Name: "Human Resources", Role: "End User"},
+	}
+	var got []WorkspaceAccess
+	if err := json.Unmarshal(invoke("ListUserWorkspaces", "alice"), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("workspaces: got %+v, want %+v", got, want)
+	}
+	if empty := string(invoke("ListUserWorkspaces", "outsider")); empty != "[]" {
+		t.Fatalf("expected no workspaces, got %s", empty)
+	}
+}

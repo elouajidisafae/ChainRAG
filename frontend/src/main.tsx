@@ -27,6 +27,7 @@ type Answer = {
 type Turn = { id: string; question: string; answer?: Answer; error?: string };
 type Conversation = { id: string; workspace: string; title: string; turns: Turn[] };
 type Session = { history_enabled: boolean; user_id: string | null };
+type Workspace = { workspace_id: string; name: string; role: string };
 type ConversationSummary = Pick<Conversation, 'id' | 'title'>;
 type SelectedSource = { turnId: string; source: Source };
 
@@ -115,7 +116,11 @@ function App() {
 }
 
 function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut: () => void }) {
-  const [workspace, setWorkspace] = useState(defaultWorkspace);
+  const [workspace, setWorkspace] = useState(session.history_enabled ? '' : defaultWorkspace);
+  const [availableWorkspaces, setAvailableWorkspaces] = useState<Workspace[]>([]);
+  const [workspacesLoading, setWorkspacesLoading] = useState(session.history_enabled);
+  const [workspaceError, setWorkspaceError] = useState('');
+  const activeWorkspace = availableWorkspaces.find((item) => item.workspace_id === workspace);
   const [workspaceDraft, setWorkspaceDraft] = useState(defaultWorkspace);
   const [editingWorkspace, setEditingWorkspace] = useState(false);
   const [question, setQuestion] = useState('');
@@ -136,6 +141,28 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
 
   useEffect(() => {
     if (!session.history_enabled) return;
+    const controller = new AbortController();
+    fetch('/api/workspaces', { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error(requestError(response.status));
+        return response.json();
+      })
+      .then((items: Workspace[]) => {
+        if (controller.signal.aborted) return;
+        setAvailableWorkspaces(items);
+        setWorkspace(items.find((item) => item.workspace_id === defaultWorkspace)?.workspace_id ?? items[0]?.workspace_id ?? '');
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setWorkspaceError('Could not load your workspaces. Reload to try again.');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setWorkspacesLoading(false);
+      });
+    return () => controller.abort();
+  }, [session.history_enabled]);
+
+  useEffect(() => {
+    if (!session.history_enabled || !workspace) return;
     const controller = new AbortController();
     setHistoryError('');
     setHistoryLoading(true);
@@ -205,6 +232,11 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
   function changeWorkspace(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const value = workspaceDraft.trim();
+    chooseWorkspace(value);
+    setEditingWorkspace(false);
+  }
+
+  function chooseWorkspace(value: string) {
     if (!value || pending) return;
     if (value !== workspace) {
       setWorkspace(value);
@@ -214,7 +246,6 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
       }
       openChat(null);
     }
-    setEditingWorkspace(false);
   }
 
   function selectSource(turnId: string, source: Source) {
@@ -225,7 +256,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = question.trim();
-    if (!text || pending || historyLoading) return;
+    if (!workspace || !text || pending || historyLoading) return;
     const id = `local-${++nextTurn.current}`;
     const chatId = activeChatId ?? id;
     const turn = { id, question: text };
@@ -287,8 +318,19 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
       <aside className="sidebar">
         <div className="brand"><span className="brand-icon"><Link2 size={21} /></span><span>Chain<span className="accent">RAG</span></span></div>
         <div className="workspace-section">
-          <span className="label">Workspace</span>
-          {editingWorkspace ? (
+          <label className="label" htmlFor={session.history_enabled ? 'workspace-select' : undefined}>Workspace</label>
+          {session.history_enabled ? (
+            <>
+              <select id="workspace-select" className="workspace-select" value={workspace}
+                disabled={pending || workspacesLoading || availableWorkspaces.length === 0}
+                onChange={(event) => chooseWorkspace(event.target.value)}>
+                {!workspace && <option value="">{workspacesLoading ? 'Loading workspaces…' : 'No workspaces available'}</option>}
+                {availableWorkspaces.map((item) => <option key={item.workspace_id} value={item.workspace_id}>{item.name}</option>)}
+              </select>
+              {activeWorkspace && <p className="workspace-role">{activeWorkspace.role}</p>}
+              {workspaceError && <p className="error history-error" role="alert">{workspaceError}</p>}
+            </>
+          ) : editingWorkspace ? (
             <form className="workspace-form" onSubmit={changeWorkspace}>
               <input aria-label="Workspace ID" value={workspaceDraft} onChange={(event) => setWorkspaceDraft(event.target.value)} autoFocus maxLength={100} />
               <button type="submit" className="small-action" disabled={!workspaceDraft.trim() || pending}>Apply</button>
@@ -300,7 +342,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
             </button>
           )}
         </div>
-        <button className="new-chat" disabled={pending} onClick={() => openChat(null)}><Plus size={18} /> New chat</button>
+        <button className="new-chat" disabled={pending || !workspace} onClick={() => openChat(null)}><Plus size={18} /> New chat</button>
         {workspaceChats.length > 0 && (
           <nav className="chat-history" aria-label="Conversations">
             <span className="label">Conversations</span>
@@ -363,7 +405,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
         </div>
         <form className="composer" onSubmit={send}>
           <label className="sr-only" htmlFor="question">Ask a question</label>
-          <textarea id="question" ref={composer} placeholder="Ask a question about your documents…" maxLength={2000} rows={2} value={question}
+          <textarea id="question" ref={composer} placeholder="Ask a question about your documents…" maxLength={2000} rows={2} value={question} disabled={!workspace}
             onChange={(event) => setQuestion(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -371,7 +413,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
                 event.currentTarget.form?.requestSubmit();
               }
             }} />
-          <button type="submit" aria-label="Send question" className="send" disabled={pending || historyLoading || !question.trim()}>{pending ? <LoaderCircle size={20} /> : <ArrowUp size={20} />}</button>
+          <button type="submit" aria-label="Send question" className="send" disabled={!workspace || pending || historyLoading || !question.trim()}>{pending ? <LoaderCircle size={20} /> : <ArrowUp size={20} />}</button>
         </form>
       </main>
 

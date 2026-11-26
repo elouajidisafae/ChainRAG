@@ -28,6 +28,44 @@ type MemberRole struct {
 	Status      string `json:"status"` // ACTIVE | REVOKED
 }
 
+type WorkspaceAccess struct {
+	WorkspaceID string `json:"workspace_id"`
+	Name        string `json:"name"`
+	Role        string `json:"role"`
+}
+
+func (s *SmartContract) ListUserWorkspaces(ctx contractapi.TransactionContextInterface, userID string) ([]WorkspaceAccess, error) {
+	stub := ctx.GetStub()
+	workspaces, err := stub.GetStateByRange("WORKSPACE_", "WORKSPACE\x60")
+	if err != nil {
+		return nil, err
+	}
+	defer workspaces.Close()
+
+	result := make([]WorkspaceAccess, 0)
+	for workspaces.HasNext() {
+		entry, err := workspaces.Next()
+		if err != nil {
+			return nil, err
+		}
+		var workspace Workspace
+		if err := json.Unmarshal(entry.Value, &workspace); err != nil {
+			return nil, err
+		}
+		if !workspace.IsActive {
+			continue
+		}
+		member, err := s.readMember(ctx, workspace.WorkspaceID, userID)
+		if err != nil {
+			return nil, err
+		}
+		if member != nil && member.Status == "ACTIVE" {
+			result = append(result, WorkspaceAccess{WorkspaceID: workspace.WorkspaceID, Name: workspace.Name, Role: member.Role})
+		}
+	}
+	return result, nil
+}
+
 func (s *SmartContract) CreateWorkspace(ctx contractapi.TransactionContextInterface, workspaceID string, name string, ownerID string) error {
 	wsKey := fmt.Sprintf("WORKSPACE_%s", workspaceID)
 	existsBytes, err := ctx.GetStub().GetState(wsKey)
@@ -137,21 +175,11 @@ func (s *SmartContract) RevokeMember(ctx contractapi.TransactionContextInterface
 }
 
 func (s *SmartContract) CheckPermission(ctx contractapi.TransactionContextInterface, workspaceID string, userID string, requiredRole string) (bool, error) {
-	memberKey := fmt.Sprintf("MEMBER_%s_%s", workspaceID, userID)
-	memberJSON, err := ctx.GetStub().GetState(memberKey)
+	member, err := s.readMember(ctx, workspaceID, userID)
 	if err != nil {
 		return false, err
 	}
-	if memberJSON == nil {
-		return false, nil
-	}
-
-	var member MemberRole
-	if err := json.Unmarshal(memberJSON, &member); err != nil {
-		return false, err
-	}
-
-	if member.Status != "ACTIVE" {
+	if member == nil || member.Status != "ACTIVE" {
 		return false, nil
 	}
 
@@ -181,18 +209,28 @@ func (s *SmartContract) GetWorkspace(ctx contractapi.TransactionContextInterface
 }
 
 func (s *SmartContract) GetMember(ctx contractapi.TransactionContextInterface, workspaceID string, userID string) (*MemberRole, error) {
-	memberKey := fmt.Sprintf("MEMBER_%s_%s", workspaceID, userID)
-	memberJSON, err := ctx.GetStub().GetState(memberKey)
+	member, err := s.readMember(ctx, workspaceID, userID)
 	if err != nil {
 		return nil, err
 	}
-	if memberJSON == nil {
+	if member == nil {
 		return nil, fmt.Errorf("membre %s introuvable dans le workspace %s", userID, workspaceID)
 	}
+	return member, nil
+}
 
+func (s *SmartContract) readMember(ctx contractapi.TransactionContextInterface, workspaceID, userID string) (*MemberRole, error) {
+	memberKey := fmt.Sprintf("MEMBER_%s_%s", workspaceID, userID)
+	memberJSON, err := ctx.GetStub().GetState(memberKey)
+	if err != nil || memberJSON == nil {
+		return nil, err
+	}
 	var member MemberRole
 	if err := json.Unmarshal(memberJSON, &member); err != nil {
 		return nil, err
+	}
+	if member.WorkspaceID != workspaceID || member.UserID != userID {
+		return nil, nil
 	}
 	return &member, nil
 }

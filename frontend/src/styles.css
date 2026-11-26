@@ -254,3 +254,7 @@ h1, h2, h3, p { margin: 0; }
 .history-error { font-size: 12px; }
 .account-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: 12px; }
 .account-actions span { overflow-wrap: anywhere; }
+
+.workspace-select { width: 100%; min-width: 0; padding: 10px 7px; border: 1px solid var(--line); border-radius: 9px; background: #0c131b; color: inherit; font-size: 13px; text-overflow: ellipsis; }
+.workspace-role { padding-inline: 3px; color: var(--muted); font-size: 11px; }
+@media (max-width: 590px) { .workspace-select { max-width: 40vw; font-size: 11px; } .workspace-role { display: none; } }

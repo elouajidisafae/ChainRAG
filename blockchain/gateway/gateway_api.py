@@ -181,3 +181,11 @@ def get_version(doc_id: str, version: str):
         return fabric_client.fabric_get_document_version(doc_id, version)
     except Exception as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.get("/fabric/workspaces")
+def list_user_workspaces(user_id: str):
+    try:
+        return fabric_client.fabric_list_user_workspaces(user_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc

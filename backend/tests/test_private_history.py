@@ -36,6 +36,12 @@ def test_private_history_on_postgresql(monkeypatch):
         ], context_documents=[("DOC_HISTORY", 1)])
 
     def gateway(request):
+        if request.url.path == "/fabric/workspaces":
+            user = request.url.params["user_id"]
+            if user == alice:
+                return httpx.Response(200, json=[{"workspace_id": "WS_TEST", "name": "Finance", "role": "End User"}])
+            assert user == bob
+            return httpx.Response(200, json=[])
         if request.url.path.endswith("/permissions/check"):
             return httpx.Response(200, json={"allowed": request.url.params["user_id"] in access})
         assert request.url.path == "/fabric/documents/DOC_HISTORY"
@@ -56,9 +62,12 @@ def test_private_history_on_postgresql(monkeypatch):
         ))
         monkeypatch.setattr(httpx, "get", fabric.get)
         assert first.get(history_path).status_code == 401
+        assert first.get("/workspaces").status_code == 401
         assert first.post("/auth/login", json={"user_id": alice, "password": "wrong"}).status_code == 401
         assert first.post("/auth/login", json={"user_id": alice, "password": password}).status_code == 200
         assert second.post("/auth/login", json={"user_id": bob, "password": password}).status_code == 200
+        assert first.get("/workspaces").json() == [{"workspace_id": "WS_TEST", "name": "Finance", "role": "End User"}]
+        assert second.get("/workspaces", params={"user_id": alice}).json() == []
         assert first.post(chat_path, headers={"Origin": "https://other.example"}, json={"question": "Blocked write"}).status_code == 403
 
         created = first.post(chat_path, json={"question": "Alice's question"})

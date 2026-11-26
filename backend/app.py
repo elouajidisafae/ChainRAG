@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 import httpx
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter
 
 from chainrag_rag.adapters.fabric_status import FabricDocumentStatus
 from chainrag_rag.config import Settings
@@ -50,6 +50,15 @@ class ApprovedDocument(BaseModel):
     version: int
     status: str
     indexed_chunks: int
+
+
+class WorkspaceAccess(BaseModel):
+    workspace_id: str
+    name: str
+    role: str
+
+
+WORKSPACE_LIST = TypeAdapter(list[WorkspaceAccess])
 
 
 class ChatRequest(BaseModel):
@@ -181,6 +190,15 @@ def create_app() -> FastAPI:
                 require_role(gateway, workspace_id, user_id, "End User")
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not verify workspace access in Fabric.") from exc
+
+    @app.get("/workspaces", response_model=list[WorkspaceAccess])
+    def list_workspaces(user_id: str = Depends(require_user)):
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=15) as gateway:
+                result = gateway.get("/fabric/workspaces", params={"user_id": user_id}).raise_for_status().json()
+            return WORKSPACE_LIST.validate_python(result)
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Could not load workspaces from Fabric.") from exc
 
     @app.get("/workspaces/{workspace_id}/conversations")
     def list_conversations(workspace_id: str, user_id: str = Depends(require_user)):

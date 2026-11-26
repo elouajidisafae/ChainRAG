@@ -138,3 +138,7 @@ def fabric_activate_document_version(doc_id: str, version: str, validator_id: st
 
 def fabric_get_document_version(doc_id: str, version: str) -> dict:
     return _query("document_registry", "GetDocumentVersion", [doc_id, version])
+
+
+def fabric_list_user_workspaces(user_id: str) -> list[dict]:
+    return _query("workspace_governance", "ListUserWorkspaces", [user_id])

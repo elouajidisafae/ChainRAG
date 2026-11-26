@@ -137,3 +137,16 @@ Start the frontend in another terminal and sign in with `import_demo`. Send a qu
 To check isolation manually, grant another Fabric user the `End User` role in `WS_IMPORT_DEMO`, then create a backend account with that exact ID using the same command. Sign in with the second account in a separate browser profile or private window. The first account’s conversations must be absent even though both users can ask questions in this workspace.
 
 With `CHAINRAG_DATABASE_URL` set, the backend requires a session for workspace operations. Without it, the existing single-user demo remains available and chat stays in browser memory. The low-level Fabric/IPFS gateway is a development service and should stay internal.
+
+### Load workspaces from Fabric
+
+After sign-in, the frontend calls `GET /workspaces`. The backend uses the session account to query Fabric for that user's active workspace memberships. The list shows display names and the role in the selected workspace. Each chat or history request still checks Fabric permissions.
+
+On an existing network with `workspace_governance` version 1.0 and sequence 1, deploy the new read-only query without recreating the channel:
+
+```bash
+cd ~/chainrag/fabric/fabric-samples/test-network
+./network.sh deployCC -ccn workspace_governance -ccp ../../../blockchain/chaincodes/workspace_governance -ccl go -c chainrag-channel -ccv 1.1 -ccs 2
+```
+
+Restart the Fabric gateway and the application backend, then reload the frontend. Accounts with no active memberships see an empty selector. No database schema change is required.
