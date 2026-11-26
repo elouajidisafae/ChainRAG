@@ -333,5 +333,7 @@ h1, h2, h3, p { margin: 0; }
 .revoke-action { color: #ffada8; border-color: #693b3c; }
 .version-upload .upload-form p { margin-top: 0; }
 
-.shell.admin-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.admin-nav { display: grid; gap: 7px; }
+.admin-nav [aria-current] { color: var(--accent); border-color: #2a504d; background: #112626; }
+@media (max-width: 590px) { .admin-nav { display: flex; flex-wrap: wrap; } }
 .admin-layout .upload-card h2 { font-size: 17px; }

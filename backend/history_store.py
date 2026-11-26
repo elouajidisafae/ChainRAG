@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS chat_users (
     password_hash text NOT NULL
 );
 ALTER TABLE chat_users ADD COLUMN IF NOT EXISTS is_system_admin boolean NOT NULL DEFAULT false;
+ALTER TABLE chat_users ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true;
 CREATE TABLE IF NOT EXISTS chat_sessions (
     token_hash text PRIMARY KEY,
     user_id text NOT NULL REFERENCES chat_users(user_id) ON DELETE CASCADE,
@@ -49,6 +50,11 @@ CREATE INDEX IF NOT EXISTS conversation_turns_by_conversation
 
 def password_digest(password: str, salt: bytes) -> str:
     return hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=1, maxmem=64 * 1024**2).hex()
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    return f"{salt.hex()}:{password_digest(password, salt)}"
 
 
 def token_digest(token: str) -> str:
@@ -82,29 +88,54 @@ class HistoryStore:
         return {(row["doc_id"], row["version"]): row for row in rows}
 
     def set_password(self, user_id: str, password: str, *, system_admin: bool = False):
-        salt = secrets.token_bytes(16)
+        digest = hash_password(password)
         with self.connect() as db:
             db.execute("""
                 INSERT INTO chat_users (user_id, password_hash, is_system_admin) VALUES (%s, %s, %s)
                 ON CONFLICT (user_id) DO UPDATE SET password_hash = EXCLUDED.password_hash,
                     is_system_admin = chat_users.is_system_admin OR EXCLUDED.is_system_admin
-            """, (user_id, f"{salt.hex()}:{password_digest(password, salt)}", system_admin))
+            """, (user_id, digest, system_admin))
             db.execute("DELETE FROM chat_sessions WHERE user_id = %s", (user_id,))
 
     def is_system_admin(self, user_id: str) -> bool:
         with self.connect() as db:
             return db.execute(
-                "SELECT 1 FROM chat_users WHERE user_id = %s AND is_system_admin", (user_id,)
+                "SELECT 1 FROM chat_users WHERE user_id = %s AND is_system_admin AND is_active", (user_id,)
             ).fetchone() is not None
 
     def account_ids(self) -> list[str]:
         with self.connect() as db:
-            return [row["user_id"] for row in db.execute("SELECT user_id FROM chat_users ORDER BY user_id")]
+            return [row["user_id"] for row in db.execute("SELECT user_id FROM chat_users WHERE is_active ORDER BY user_id")]
+
+    def list_accounts(self) -> list[dict]:
+        with self.connect() as db:
+            return db.execute("""
+                SELECT user_id, is_system_admin, is_active FROM chat_users ORDER BY user_id
+            """).fetchall()
+
+    def create_account(self, user_id: str, password: str) -> dict | None:
+        digest = hash_password(password)
+        with self.connect() as db:
+            return db.execute("""
+                INSERT INTO chat_users (user_id, password_hash) VALUES (%s, %s)
+                ON CONFLICT (user_id) DO NOTHING
+                RETURNING user_id, is_system_admin, is_active
+            """, (user_id, digest)).fetchone()
+
+    def set_account_active(self, user_id: str, is_active: bool) -> dict | None:
+        with self.connect() as db:
+            account = db.execute("""
+                UPDATE chat_users SET is_active = %s WHERE user_id = %s AND NOT is_system_admin
+                RETURNING user_id, is_system_admin, is_active
+            """, (is_active, user_id)).fetchone()
+            if account is not None and not is_active:
+                db.execute("DELETE FROM chat_sessions WHERE user_id = %s", (user_id,))
+            return account
 
     def login(self, user_id: str, password: str) -> str | None:
         with self.connect() as db:
             row = db.execute(
-                "SELECT password_hash FROM chat_users WHERE user_id = %s FOR SHARE", (user_id,)
+                "SELECT password_hash FROM chat_users WHERE user_id = %s AND is_active FOR SHARE", (user_id,)
             ).fetchone()
             salt, expected = row["password_hash"].split(":") if row else ("00" * 16, "00" * 64)
             valid = hmac.compare_digest(password_digest(password, bytes.fromhex(salt)), expected)
@@ -122,7 +153,9 @@ class HistoryStore:
             return None
         with self.connect() as db:
             row = db.execute("""
-                SELECT user_id FROM chat_sessions WHERE token_hash = %s AND expires_at > now()
+                SELECT session.user_id FROM chat_sessions session
+                JOIN chat_users account ON account.user_id = session.user_id
+                WHERE session.token_hash = %s AND session.expires_at > now() AND account.is_active
             """, (token_digest(token),)).fetchone()
         return row["user_id"] if row else None
 

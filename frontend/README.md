@@ -37,3 +37,5 @@ As a Workspace Manager, open **Documents → Versions**, select **Revoke active 
 ## Workspace administration
 
 System administrators see **Administration** in the top navigation. They can create a workspace and assign an existing account as its manager. Follow the [backend setup](../backend/README.md#workspace-administration) to provision the role and deploy the workspace directory query.
+
+In **Administration → Users**, a system administrator can create, disable, and re-enable ordinary accounts. Workspace role assignment remains separate from account creation.

@@ -208,4 +208,10 @@ Use the current sequence plus one if your deployment differs. Restart the gatewa
 python -m backend.create_chat_user chainrag_admin --system-admin
 ```
 
-Sign in as `chainrag_admin`, open **Administration**, enter a name and choose an existing account such as `import_demo`. After creation, sign in as the chosen manager and select the new workspace. The CLI remains the way to create local accounts for this version.
+Sign in as `chainrag_admin`, open **Administration**, enter a name and choose an existing account such as `import_demo`. After creation, sign in as the chosen manager and select the new workspace. The CLI provisions system administrator accounts. Use **Administration → Users** to create regular accounts.
+
+### Account administration
+
+Under **Administration → Users**, an administrator can create an ordinary account with an initial password, and disable or re-enable an ordinary account. Account IDs are case-sensitive and must match the identifiers used in Fabric. A new account has no workspace access until assigned a role in Fabric. Disabled accounts cannot sign in and existing sessions are invalidated. Their history and Fabric memberships are preserved, so re-enabling requires a fresh sign-in.
+
+Existing users are marked active by the PostgreSQL migration applied on backend startup. This account administration feature requires no Fabric upgrade. Use the local setup or an HTTPS deployment to handle sign-in credentials.

@@ -5,6 +5,7 @@ import {
   ArrowUp, ArrowUpRight, BookOpen, CircleHelp, FileSearch, FileText, Layers3,
   Link2, LoaderCircle, MessageSquare, Plus, ShieldCheck, X,
 } from 'lucide-react';
+import { AdminUsers } from './AdminUsers';
 import { AdminWorkspaces } from './AdminWorkspaces';
 import { DocumentList } from './DocumentList';
 import { Documents } from './Documents';
@@ -135,6 +136,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
   const showReview = view === 'review';
   const showChat = view === 'chat';
   const showAdmin = view === 'admin' && session.is_system_admin;
+  const [adminPage, setAdminPage] = useState<'workspaces' | 'users'>('workspaces');
   const documentWorkspaces = availableWorkspaces.filter((item) => ['Document Manager', 'Workspace Manager'].includes(item.role));
   const reviewWorkspaces = availableWorkspaces.filter((item) => item.role === 'Workspace Manager');
   const viewWorkspaces = showDocuments ? documentWorkspaces : showReview ? reviewWorkspaces
@@ -362,7 +364,14 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
         </nav>
         {session.user_id && <div className="account-actions"><span>{session.user_id}</span><button className="outline-button" disabled={pending || uploading} onClick={() => void signOut()}>Sign out</button></div>}
       </header>
-      {!showAdmin && <aside className="sidebar" aria-label="Page controls">
+      {showAdmin ? <aside className="sidebar admin-sidebar">
+        <nav className="admin-nav" aria-label="Administration pages">
+          <button className="outline-button" disabled={uploading} aria-current={adminPage === 'workspaces' ? 'page' : undefined}
+            onClick={() => setAdminPage('workspaces')}>Workspaces</button>
+          <button className="outline-button" disabled={uploading} aria-current={adminPage === 'users' ? 'page' : undefined}
+            onClick={() => setAdminPage('users')}>Users</button>
+        </nav>
+      </aside> : <aside className="sidebar" aria-label="Page controls">
         <div className="workspace-section">
           <label className="label" htmlFor={session.history_enabled && canChooseWorkspace ? 'workspace-select' : undefined}>Workspace</label>
           {session.history_enabled ? (
@@ -405,7 +414,8 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
         {showChat && workspace && <div className="sidebar-footer"><ShieldCheck size={18} /><span>Sources checked before generation</span></div>}
       </aside>}
 
-      {showAdmin ? <AdminWorkspaces onBusy={setUploading} onCreated={() => setWorkspacesRevision((value) => value + 1)} /> : !workspace ? <main className="main">
+      {showAdmin ? (adminPage === 'users' ? <AdminUsers onBusy={setUploading} />
+        : <AdminWorkspaces onBusy={setUploading} onCreated={() => setWorkspacesRevision((value) => value + 1)} />) : !workspace ? <main className="main">
         <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>{showChat ? 'Document chat' : showDocuments ? 'Documents' : 'Review'}</h1></div></header>
         <section className="workspace-empty" aria-live="polite">
           <span className="source-icon"><Layers3 size={23} /></span>

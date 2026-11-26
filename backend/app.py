@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 import httpx
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, Field, SecretStr, TypeAdapter
 
 from chainrag_rag.adapters.fabric_status import FabricDocumentStatus
 from chainrag_rag.config import Settings
@@ -83,6 +83,21 @@ class WorkspaceAccess(BaseModel):
 
 
 WORKSPACE_LIST = TypeAdapter(list[WorkspaceAccess])
+
+
+class AdminUser(BaseModel):
+    user_id: str
+    is_system_admin: bool
+    is_active: bool
+
+
+class CreateUserRequest(BaseModel):
+    user_id: str = Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.@-]*$")
+    password: SecretStr
+
+
+class UserStatusRequest(BaseModel):
+    is_active: bool = Field(strict=True)
 
 
 class AdminWorkspace(BaseModel):
@@ -262,6 +277,27 @@ def create_app() -> FastAPI:
             history.logout(request.cookies.get(SESSION_COOKIE))
         response.delete_cookie(SESSION_COOKIE, secure=secure_cookie, httponly=True, samesite="strict")
         return {"signed_out": True}
+
+    @app.get("/admin/users", response_model=list[AdminUser], dependencies=[Depends(require_system_admin)])
+    def admin_users():
+        return history.list_accounts()
+
+    @app.post("/admin/users", response_model=AdminUser, status_code=201, dependencies=[Depends(require_system_admin)])
+    def create_user(request: CreateUserRequest):
+        password = request.password.get_secret_value()
+        if not 12 <= len(password) <= 256:
+            raise HTTPException(422, "The password must contain 12 to 256 characters.")
+        account = history.create_account(request.user_id, password)
+        if account is None:
+            raise HTTPException(409, "An account with this ID already exists.")
+        return account
+
+    @app.patch("/admin/users/{user_id}", response_model=AdminUser, dependencies=[Depends(require_system_admin)])
+    def change_account_status(user_id: str, request: UserStatusRequest):
+        account = history.set_account_active(user_id, request.is_active)
+        if account is None:
+            raise HTTPException(404, "This account cannot be changed here.")
+        return account
 
     @app.get("/admin/workspaces", response_model=AdminWorkspaceList, dependencies=[Depends(require_system_admin)])
     def admin_workspaces():

@@ -71,7 +71,7 @@ def test_private_history_on_postgresql(monkeypatch):
     real_client = httpx.Client
     history_path = "/workspaces/WS_TEST/conversations"
     chat_path = "/workspaces/WS_TEST/chat"
-    with TestClient(api) as first, TestClient(api) as second, TestClient(api) as administrator, real_client(transport=httpx.MockTransport(gateway)) as fabric:
+    with TestClient(api) as first, TestClient(api) as second, TestClient(api) as administrator, TestClient(api) as added_user, real_client(transport=httpx.MockTransport(gateway)) as fabric:
         monkeypatch.setattr(httpx, "Client", lambda **options: real_client(
             transport=httpx.MockTransport(gateway), **options,
         ))
@@ -81,6 +81,8 @@ def test_private_history_on_postgresql(monkeypatch):
         assert first.post("/auth/login", json={"user_id": alice, "password": "wrong"}).status_code == 401
         assert first.post("/auth/login", json={"user_id": alice, "password": password}).status_code == 200
         assert second.post("/auth/login", json={"user_id": bob, "password": password}).status_code == 200
+        assert first.get("/admin/users").status_code == 403
+        assert first.post("/admin/users", json={"user_id": "blocked", "password": password}).status_code == 403
         assert first.get("/admin/workspaces").status_code == 403
         assert first.post("/admin/workspaces", json={"name": "Blocked", "owner_id": bob}).status_code == 403
         assert administrator.get("/admin/workspaces").status_code == 401
@@ -93,6 +95,22 @@ def test_private_history_on_postgresql(monkeypatch):
         assert created_ws.status_code == 201 and created_ws.json()["owner_id"] == bob
         assert created_ws.json()["workspace_id"].startswith("WS_")
         assert administrator.get("/admin/workspaces").json()["workspaces"] == [created_ws.json()]
+        new_id = f"created-{uuid4()}"
+        assert administrator.post("/admin/users", json={"user_id": new_id, "password": "short"}).status_code == 422
+        new_account = administrator.post("/admin/users", json={"user_id": new_id, "password": password})
+        assert new_account.status_code == 201
+        assert new_account.json() == {"user_id": new_id, "is_system_admin": False, "is_active": True}
+        assert administrator.post("/admin/users", json={"user_id": new_id, "password": password}).status_code == 409
+        assert added_user.post("/auth/login", json={"user_id": new_id, "password": password}).status_code == 200
+        token = added_user.cookies[app.SESSION_COOKIE]
+        disabled = administrator.patch(f"/admin/users/{new_id}", json={"is_active": False})
+        assert disabled.json()["is_active"] is False
+        assert added_user.get("/auth/session").json()["user_id"] is None
+        assert added_user.post("/auth/login", json={"user_id": new_id, "password": password}).status_code == 401
+        assert administrator.patch(f"/admin/users/{admin}", json={"is_active": False}).status_code == 404
+        assert administrator.patch(f"/admin/users/{new_id}", json={"is_active": True}).json()["is_active"] is True
+        assert store.get_user(token) is None
+        assert added_user.post("/auth/login", json={"user_id": new_id, "password": password}).status_code == 200
         assert first.get("/workspaces").json() == [{"workspace_id": "WS_TEST", "name": "Finance", "role": "End User"}]
         assert second.get("/workspaces", params={"user_id": alice}).json() == []
         assert first.post(chat_path, headers={"Origin": "https://other.example"}, json={"question": "Blocked write"}).status_code == 403
