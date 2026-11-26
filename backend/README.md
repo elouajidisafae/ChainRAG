@@ -37,3 +37,26 @@ Les tests automatisés de l’API simulent la passerelle et vérifient aussi qu�
 ```bash
 python -m pytest -q backend/tests rag/tests
 ```
+
+## Approuver et vérifier l’indexation
+
+Après le dépôt, le propriétaire du workspace peut approuver la version 1. Relancer le backend avec des embeddings de démonstration pour cet essai CPU. La collection et le chemin Qdrant ci-dessous sont dédiés à la démo.
+
+```bash
+source rag/.venv/bin/activate
+CHAINRAG_DEV_USER_ID=import_demo CHAINRAG_DEMO_EMBEDDINGS=1 \
+  QDRANT_PATH=rag/storage/approval-demo QDRANT_COLLECTION=approval_demo \
+  python -m uvicorn backend.app:create_app --factory --host 127.0.0.1 --port 8002
+```
+
+Dans un autre terminal, remplacer `DOC_ID` par l’identifiant retourné lors du dépôt et fournir le nom du fichier d’origine.
+
+```bash
+curl -i -X POST http://127.0.0.1:8002/workspaces/WS_IMPORT_DEMO/documents/DOC_ID/approve \
+  -H 'Content-Type: application/json' \
+  -d '{"filename":"politique_conges.txt","comment":"Document relu et approuvé"}'
+```
+
+Attendre HTTP 200 et `status: APPROVED`. La route requiert le rôle de gestionnaire du workspace, vérifie le SHA-256 IPFS et reconstitue le manifeste Fabric. Elle indexe les chunks, puis vérifie leurs identifiants et leurs preuves après relecture dans Qdrant. L’écriture dans Fabric vient après ces vérifications. Les chunks préparés en cas d’échec restent filtrés par le statut Fabric. Pour une nouvelle tentative après une erreur réseau, relire d’abord l’état Fabric afin de savoir si la transaction a été validée.
+
+Cette route couvre la première version en attente. Les parcours de rejet, d’approbation d’une version suivante et de chat seront exposés séparément. La valeur de `CHAINRAG_DEV_USER_ID` sert uniquement à l’essai local.

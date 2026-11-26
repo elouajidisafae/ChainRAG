@@ -118,6 +118,12 @@ class IngestionPipeline(DocumentPreparer):
         """Indexation explicite d'un document en quarantaine, après revue humaine."""
         if r.status != IngestStatus.QUARANTINED:
             raise ValueError(f"document non en quarantaine (statut {r.status.value})")
+        return self.index_reviewed(r, reviewer)
+
+    def index_reviewed(self, r: IngestResult, reviewer: str) -> IngestResult:
+        """Indexe un document préparé après une décision explicite de revue."""
+        if not r.chunks or r.report is None:
+            raise ValueError("document sans chunks exploitables")
         if not reviewer.strip():
             raise ValueError("reviewer obligatoire")
         r.indexed_chunks = self._index(r, {"scan_verdict": r.report.verdict.value, "approved_by": reviewer})

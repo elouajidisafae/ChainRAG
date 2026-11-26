@@ -1,17 +1,24 @@
 """API locale d’import documentaire pour ChainRAG."""
 import os
+from dataclasses import replace
+from functools import lru_cache
+from threading import Lock
 from urllib.parse import quote
 from uuid import uuid4
 
 import httpx
 from fastapi import FastAPI, File, HTTPException, UploadFile, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from chainrag_rag.adapters.fabric_status import FabricDocumentStatus
 from chainrag_rag.config import Settings
 from chainrag_rag.contracts.chunk_merkle import FORMAT
 from chainrag_rag.contracts.hashing import sha256_hex
+from chainrag_rag.embeddings import EmbeddingError, HashingEmbedder
 from chainrag_rag.ingestion.extract import ExtractionError
 from chainrag_rag.pipeline import DocumentPreparer
+from chainrag_rag.service import build_services
+from chainrag_rag.vectorstore import VectorStoreError
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
@@ -29,11 +36,42 @@ class ImportedDocument(BaseModel):
     chunk_count: int
 
 
+class ApprovalRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    comment: str = Field(default="", max_length=1000)
+
+
+class ApprovedDocument(BaseModel):
+    doc_id: str
+    workspace_id: str
+    version: int
+    status: str
+    indexed_chunks: int
+
+
+def require_role(gateway: httpx.Client, workspace_id: str, user_id: str, role: str) -> None:
+    permission = gateway.get("/fabric/permissions/check", params={
+        "workspace_id": workspace_id,
+        "user_id": user_id,
+        "required_role": role,
+    }).raise_for_status().json()
+    if not isinstance(permission, dict) or permission.get("allowed") is not True:
+        raise HTTPException(403, "Cet utilisateur n’a pas le rôle requis dans cet espace.")
+
+
 def create_app() -> FastAPI:
     settings = Settings.from_env()
     gateway_url = settings.fabric_gateway_url or "http://127.0.0.1:8001"
     dev_user = os.environ.get("CHAINRAG_DEV_USER_ID", "").strip()
+    settings = replace(settings, fabric_gateway_url=gateway_url)
     preparer = DocumentPreparer(settings)
+    demo_embeddings = os.environ.get("CHAINRAG_DEMO_EMBEDDINGS") == "1"
+    approval_lock = Lock()
+
+    @lru_cache(maxsize=1)
+    def approval_services():
+        embedder = HashingEmbedder(256) if demo_embeddings else None
+        return build_services(settings, embedder=embedder)
     app = FastAPI(title="ChainRAG – Backend local")
 
     @app.post(
@@ -46,13 +84,7 @@ def create_app() -> FastAPI:
             raise HTTPException(503, "Configurer CHAINRAG_DEV_USER_ID pour les essais locaux.")
         try:
             with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
-                permission = gateway.get("/fabric/permissions/check", params={
-                    "workspace_id": workspace_id,
-                    "user_id": dev_user,
-                    "required_role": "Document Manager",
-                }).raise_for_status().json()
-                if not isinstance(permission, dict) or permission.get("allowed") is not True:
-                    raise HTTPException(403, "Cet utilisateur ne peut pas importer dans cet espace.")
+                require_role(gateway, workspace_id, dev_user, "Document Manager")
 
                 data = file.file.read(MAX_UPLOAD_BYTES + 1)
                 if len(data) > MAX_UPLOAD_BYTES:
@@ -106,6 +138,75 @@ def create_app() -> FastAPI:
             sha256_hash=prepared.sha256,
             merkle_root=root,
             chunk_count=len(prepared.chunks),
+        )
+
+    @app.post("/workspaces/{workspace_id}/documents/{doc_id}/approve", response_model=ApprovedDocument)
+    def approve_document(workspace_id: str, doc_id: str, request: ApprovalRequest) -> ApprovedDocument:
+        if not dev_user:
+            raise HTTPException(503, "Configurer CHAINRAG_DEV_USER_ID pour les essais locaux.")
+        try:
+            with approval_lock, httpx.Client(base_url=gateway_url, timeout=60) as gateway:
+                require_role(gateway, workspace_id, dev_user, "Workspace Manager")
+                response = gateway.get(f"/fabric/documents/{quote(doc_id, safe='')}")
+                if response.status_code == 404:
+                    raise HTTPException(404, "Document introuvable dans cet espace.")
+                record = response.raise_for_status().json()
+                if not isinstance(record, dict) or record.get("doc_id") != doc_id or record.get("workspace_id") != workspace_id:
+                    raise HTTPException(404, "Document introuvable dans cet espace.")
+                if record.get("status") != "PENDING" or record.get("version") != "1":
+                    raise HTTPException(409, "La version 1 doit être en attente de validation.")
+                cid = record.get("ipfs_cid")
+                if not isinstance(cid, str) or not cid or record.get("merkle_format") != FORMAT:
+                    raise HTTPException(409, "Le registre ne contient pas de manifeste compatible.")
+
+                stored = gateway.get(f"/ipfs/download/{quote(cid, safe='')}").raise_for_status()
+                if sha256_hex(stored.content) != record.get("sha256_hash"):
+                    raise HTTPException(502, "L’empreinte du fichier relu depuis IPFS ne correspond pas.")
+                try:
+                    prepared = preparer.prepare(stored.content, request.filename, workspace_id, doc_id=doc_id)
+                except ExtractionError as exc:
+                    raise HTTPException(422, str(exc)) from exc
+                if not prepared.chunks:
+                    raise HTTPException(422, "Le document ne contient pas de texte exploitable.")
+                root, _ = prepared.chunk_proofs()
+                if root != record.get("merkle_root") or len(prepared.chunks) != record.get("chunk_count"):
+                    raise HTTPException(409, "La préparation ne correspond pas au manifeste Fabric.")
+
+                services = approval_services()
+                services.ingestion.index_reviewed(prepared, dev_user)
+                expected_ids = {chunk.chunk_id for chunk in prepared.chunks}
+                stored_chunks = services.store.get_chunks(
+                    doc_id, list(range(len(prepared.chunks))), workspace_id, version=prepared.version,
+                )
+                if (
+                    len(stored_chunks) != len(expected_ids)
+                    or {chunk.chunk_id for chunk in stored_chunks} != expected_ids
+                    or not all(FabricDocumentStatus.verifies_chunk(chunk, record) for chunk in stored_chunks)
+                ):
+                    raise HTTPException(502, "Qdrant n’a pas confirmé tous les chunks du manifeste.")
+
+                result = gateway.post("/fabric/documents/validate", json={
+                    "doc_id": doc_id,
+                    "validator_id": dev_user,
+                    "decision": "APPROVE",
+                    "comment": request.comment,
+                }).raise_for_status().json()
+                confirmed = result.get("document") if isinstance(result, dict) else None
+                if not isinstance(confirmed, dict) or any(
+                    confirmed.get(key) != value for key, value in {
+                        "doc_id": doc_id, "workspace_id": workspace_id, "version": "1",
+                        "status": "APPROVED", "merkle_root": root,
+                    }.items()
+                ):
+                    raise HTTPException(502, "Fabric n’a pas confirmé l’approbation.")
+        except (EmbeddingError, VectorStoreError) as exc:
+            raise HTTPException(502, "L’indexation ou la vérification dans Qdrant a échoué.") from exc
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "La passerelle Fabric/IPFS n’a pas confirmé l’opération.") from exc
+
+        return ApprovedDocument(
+            doc_id=doc_id, workspace_id=workspace_id, version=1, status="APPROVED",
+            indexed_chunks=len(stored_chunks),
         )
 
     return app
