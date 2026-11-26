@@ -158,3 +158,7 @@ def fabric_reject_document_version(doc_id: str, version: str, validator_id: str,
 
 def fabric_revoke_active_version(doc_id: str, version: str, user_id: str, reason: str) -> dict:
     return _invoke("document_registry", "RevokeActiveDocumentVersion", [doc_id, version, user_id, reason])
+
+
+def fabric_list_workspaces() -> list[dict]:
+    return _query("workspace_governance", "ListWorkspaces", [])

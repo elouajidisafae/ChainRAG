@@ -216,3 +216,11 @@ def reject_version(doc_id: str, version: str, req: ActivateVersionPayload):
         return fabric_client.fabric_reject_document_version(doc_id, version, req.validator_id, req.comment)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/fabric/admin/workspaces")
+def list_all_workspaces():
+    try:
+        return fabric_client.fabric_list_workspaces()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc

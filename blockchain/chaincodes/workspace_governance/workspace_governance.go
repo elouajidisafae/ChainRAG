@@ -34,15 +34,14 @@ type WorkspaceAccess struct {
 	Role        string `json:"role"`
 }
 
-func (s *SmartContract) ListUserWorkspaces(ctx contractapi.TransactionContextInterface, userID string) ([]WorkspaceAccess, error) {
-	stub := ctx.GetStub()
-	workspaces, err := stub.GetStateByRange("WORKSPACE_", "WORKSPACE\x60")
+func (s *SmartContract) ListWorkspaces(ctx contractapi.TransactionContextInterface) ([]Workspace, error) {
+	workspaces, err := ctx.GetStub().GetStateByRange("WORKSPACE_", "WORKSPACE\x60")
 	if err != nil {
 		return nil, err
 	}
 	defer workspaces.Close()
 
-	result := make([]WorkspaceAccess, 0)
+	result := make([]Workspace, 0)
 	for workspaces.HasNext() {
 		entry, err := workspaces.Next()
 		if err != nil {
@@ -52,6 +51,18 @@ func (s *SmartContract) ListUserWorkspaces(ctx contractapi.TransactionContextInt
 		if err := json.Unmarshal(entry.Value, &workspace); err != nil {
 			return nil, err
 		}
+		result = append(result, workspace)
+	}
+	return result, nil
+}
+
+func (s *SmartContract) ListUserWorkspaces(ctx contractapi.TransactionContextInterface, userID string) ([]WorkspaceAccess, error) {
+	workspaces, err := s.ListWorkspaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]WorkspaceAccess, 0)
+	for _, workspace := range workspaces {
 		if !workspace.IsActive {
 			continue
 		}

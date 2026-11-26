@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS chat_users (
     user_id text PRIMARY KEY,
     password_hash text NOT NULL
 );
+ALTER TABLE chat_users ADD COLUMN IF NOT EXISTS is_system_admin boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS chat_sessions (
     token_hash text PRIMARY KEY,
     user_id text NOT NULL REFERENCES chat_users(user_id) ON DELETE CASCADE,
@@ -80,14 +81,25 @@ class HistoryStore:
             """, (workspace_id,)).fetchall()
         return {(row["doc_id"], row["version"]): row for row in rows}
 
-    def set_password(self, user_id: str, password: str):
+    def set_password(self, user_id: str, password: str, *, system_admin: bool = False):
         salt = secrets.token_bytes(16)
         with self.connect() as db:
             db.execute("""
-                INSERT INTO chat_users (user_id, password_hash) VALUES (%s, %s)
-                ON CONFLICT (user_id) DO UPDATE SET password_hash = EXCLUDED.password_hash
-            """, (user_id, f"{salt.hex()}:{password_digest(password, salt)}"))
+                INSERT INTO chat_users (user_id, password_hash, is_system_admin) VALUES (%s, %s, %s)
+                ON CONFLICT (user_id) DO UPDATE SET password_hash = EXCLUDED.password_hash,
+                    is_system_admin = chat_users.is_system_admin OR EXCLUDED.is_system_admin
+            """, (user_id, f"{salt.hex()}:{password_digest(password, salt)}", system_admin))
             db.execute("DELETE FROM chat_sessions WHERE user_id = %s", (user_id,))
+
+    def is_system_admin(self, user_id: str) -> bool:
+        with self.connect() as db:
+            return db.execute(
+                "SELECT 1 FROM chat_users WHERE user_id = %s AND is_system_admin", (user_id,)
+            ).fetchone() is not None
+
+    def account_ids(self) -> list[str]:
+        with self.connect() as db:
+            return [row["user_id"] for row in db.execute("SELECT user_id FROM chat_users ORDER BY user_id")]
 
     def login(self, user_id: str, password: str) -> str | None:
         with self.connect() as db:

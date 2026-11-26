@@ -85,6 +85,23 @@ class WorkspaceAccess(BaseModel):
 WORKSPACE_LIST = TypeAdapter(list[WorkspaceAccess])
 
 
+class AdminWorkspace(BaseModel):
+    workspace_id: str
+    name: str
+    owner_id: str
+    is_active: bool
+
+
+class AdminWorkspaceList(BaseModel):
+    workspaces: list[AdminWorkspace]
+    accounts: list[str]
+
+
+class CreateWorkspaceRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    owner_id: str = Field(min_length=1, max_length=128)
+
+
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     conversation_id: UUID | None = None
@@ -200,6 +217,13 @@ def create_app() -> FastAPI:
             raise HTTPException(503, "Configurer CHAINRAG_DEV_USER_ID pour les essais locaux.")
         return dev_user
 
+    def require_system_admin(request: Request):
+        if history is None:
+            raise HTTPException(403, "System administration requires an authenticated account.")
+        user_id = require_user(request)
+        if not history.is_system_admin(user_id):
+            raise HTTPException(403, "System administrator access is required.")
+
     @app.middleware("http")
     async def protect_private_responses(request: Request, call_next):
         origin = request.headers.get("origin")
@@ -215,9 +239,11 @@ def create_app() -> FastAPI:
 
     @app.get("/auth/session")
     def session_info(request: Request):
+        user_id = history.get_user(request.cookies.get(SESSION_COOKIE)) if history is not None else None
         return {
             "history_enabled": history is not None,
-            "user_id": history.get_user(request.cookies.get(SESSION_COOKIE)) if history is not None else None,
+            "user_id": user_id,
+            "is_system_admin": bool(user_id and history is not None and history.is_system_admin(user_id)),
         }
 
     @app.post("/auth/login")
@@ -228,7 +254,7 @@ def create_app() -> FastAPI:
         if token is None:
             raise HTTPException(401, "Invalid credentials.")
         response.set_cookie(SESSION_COOKIE, token, httponly=True, secure=secure_cookie, samesite="strict", max_age=43200)
-        return {"user_id": request.user_id}
+        return {"user_id": request.user_id, "is_system_admin": history.is_system_admin(request.user_id)}
 
     @app.post("/auth/logout")
     def logout(request: Request, response: Response):
@@ -236,6 +262,34 @@ def create_app() -> FastAPI:
             history.logout(request.cookies.get(SESSION_COOKIE))
         response.delete_cookie(SESSION_COOKIE, secure=secure_cookie, httponly=True, samesite="strict")
         return {"signed_out": True}
+
+    @app.get("/admin/workspaces", response_model=AdminWorkspaceList, dependencies=[Depends(require_system_admin)])
+    def admin_workspaces():
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
+                records = gateway.get("/fabric/admin/workspaces").raise_for_status().json()
+            return AdminWorkspaceList(workspaces=records, accounts=history.account_ids())
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Could not load workspaces from Fabric.") from exc
+
+    @app.post("/admin/workspaces", response_model=AdminWorkspace, status_code=201, dependencies=[Depends(require_system_admin)])
+    def create_workspace(request: CreateWorkspaceRequest):
+        name = request.name.strip()
+        if not name:
+            raise HTTPException(422, "Enter a workspace name.")
+        if request.owner_id not in history.account_ids():
+            raise HTTPException(422, "The workspace manager must be an existing account.")
+        workspace_id = f"WS_{uuid4().hex}"
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
+                result = gateway.post("/fabric/workspaces", json={
+                    "workspace_id": workspace_id, "name": name, "owner_id": request.owner_id,
+                }).raise_for_status().json()
+                if not isinstance(result, dict) or result.get("status") != "OK":
+                    raise HTTPException(502, "Fabric did not confirm workspace creation.")
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Could not create the workspace in Fabric.") from exc
+        return AdminWorkspace(workspace_id=workspace_id, name=name, owner_id=request.owner_id, is_active=True)
 
     def check_chat_access(workspace_id: str, user_id: str):
         try:

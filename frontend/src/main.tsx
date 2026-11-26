@@ -5,6 +5,7 @@ import {
   ArrowUp, ArrowUpRight, BookOpen, CircleHelp, FileSearch, FileText, Layers3,
   Link2, LoaderCircle, MessageSquare, Plus, ShieldCheck, X,
 } from 'lucide-react';
+import { AdminWorkspaces } from './AdminWorkspaces';
 import { DocumentList } from './DocumentList';
 import { Documents } from './Documents';
 import './styles.css';
@@ -28,12 +29,12 @@ type Answer = {
 
 type Turn = { id: string; question: string; answer?: Answer; error?: string };
 type Conversation = { id: string; workspace: string; title: string; turns: Turn[] };
-type Session = { history_enabled: boolean; user_id: string | null };
+type Session = { history_enabled: boolean; user_id: string | null; is_system_admin?: boolean };
 type Workspace = { workspace_id: string; name: string; role: string };
 type ConversationSummary = Pick<Conversation, 'id' | 'title'>;
 type SelectedSource = { turnId: string; source: Source };
 
-type WorkspaceView = 'chat' | 'documents' | 'review';
+type WorkspaceView = 'chat' | 'documents' | 'review' | 'admin';
 
 const defaultWorkspace = 'WS_IMPORT_DEMO';
 const prompts = [
@@ -92,7 +93,7 @@ function App() {
         return;
       }
       const account = await response.json();
-      setSession({ history_enabled: true, user_id: account.user_id });
+      setSession({ history_enabled: true, user_id: account.user_id, is_system_admin: account.is_system_admin });
     } catch {
       setSessionError('Could not reach ChainRAG. Try again.');
     } finally {
@@ -122,6 +123,7 @@ function App() {
 function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut: () => void }) {
   const [workspace, setWorkspace] = useState('');
   const [availableWorkspaces, setAvailableWorkspaces] = useState<Workspace[]>([]);
+  const [workspacesRevision, setWorkspacesRevision] = useState(0);
   const [workspacesLoading, setWorkspacesLoading] = useState(session.history_enabled);
   const [workspaceError, setWorkspaceError] = useState('');
   const activeWorkspace = availableWorkspaces.find((item) => item.workspace_id === workspace);
@@ -132,6 +134,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
   const showDocuments = view === 'documents';
   const showReview = view === 'review';
   const showChat = view === 'chat';
+  const showAdmin = view === 'admin' && session.is_system_admin;
   const documentWorkspaces = availableWorkspaces.filter((item) => ['Document Manager', 'Workspace Manager'].includes(item.role));
   const reviewWorkspaces = availableWorkspaces.filter((item) => item.role === 'Workspace Manager');
   const viewWorkspaces = showDocuments ? documentWorkspaces : showReview ? reviewWorkspaces
@@ -160,6 +163,8 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
   useEffect(() => {
     if (!session.history_enabled) return;
     const controller = new AbortController();
+    setWorkspacesLoading(true);
+    setWorkspaceError('');
     fetch('/api/workspaces', { signal: controller.signal })
       .then((response) => {
         if (!response.ok) throw new Error(requestError(response.status));
@@ -176,7 +181,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
         if (!controller.signal.aborted) setWorkspacesLoading(false);
       });
     return () => controller.abort();
-  }, [session.history_enabled]);
+  }, [session.history_enabled, workspacesRevision]);
 
   useEffect(() => {
     if (!session.history_enabled || !workspace || !showChat) return;
@@ -342,7 +347,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
   const sources = sourceTurn?.answer?.sources ?? [];
 
   return (
-    <div className={`shell ${showSources ? '' : 'sources-closed'}`}>
+    <div className={`shell ${showSources ? '' : 'sources-closed'} ${showAdmin ? 'admin-layout' : ''}`}>
       <header className="app-header">
         <div className="brand"><span className="brand-icon"><Link2 size={21} /></span><span>Chain<span className="accent">RAG</span></span></div>
         <nav className="primary-nav" aria-label="Main navigation">
@@ -352,10 +357,12 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
             aria-current={showDocuments ? 'page' : undefined} onClick={() => openPage('documents')}><FileText size={16} /> Documents</button>}
           {reviewWorkspaces.length > 0 && <button className="outline-button" disabled={pending || uploading}
             aria-current={showReview ? 'page' : undefined} onClick={() => openPage('review')}><ShieldCheck size={16} /> Review</button>}
+          {session.is_system_admin && <button className="outline-button" disabled={pending || uploading}
+            aria-current={showAdmin ? 'page' : undefined} onClick={() => openPage('admin')}><ShieldCheck size={16} /> Administration</button>}
         </nav>
         {session.user_id && <div className="account-actions"><span>{session.user_id}</span><button className="outline-button" disabled={pending || uploading} onClick={() => void signOut()}>Sign out</button></div>}
       </header>
-      <aside className="sidebar" aria-label="Page controls">
+      {!showAdmin && <aside className="sidebar" aria-label="Page controls">
         <div className="workspace-section">
           <label className="label" htmlFor={session.history_enabled && canChooseWorkspace ? 'workspace-select' : undefined}>Workspace</label>
           {session.history_enabled ? (
@@ -396,9 +403,9 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
         )}
         {showChat && historyError && <p className="error history-error" role="alert">{historyError}</p>}
         {showChat && workspace && <div className="sidebar-footer"><ShieldCheck size={18} /><span>Sources checked before generation</span></div>}
-      </aside>
+      </aside>}
 
-      {!workspace ? <main className="main">
+      {showAdmin ? <AdminWorkspaces onBusy={setUploading} onCreated={() => setWorkspacesRevision((value) => value + 1)} /> : !workspace ? <main className="main">
         <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>{showChat ? 'Document chat' : showDocuments ? 'Documents' : 'Review'}</h1></div></header>
         <section className="workspace-empty" aria-live="polite">
           <span className="source-icon"><Layers3 size={23} /></span>

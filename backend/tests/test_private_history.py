@@ -20,11 +20,13 @@ def test_private_history_on_postgresql(monkeypatch):
     monkeypatch.setenv("CHAINRAG_DATABASE_URL", dsn)
     monkeypatch.setenv("CHAINRAG_DEV_USER_ID", "must_not_bypass_login")
     alice, bob = f"alice-{uuid4()}", f"bob-{uuid4()}"
+    admin = f"admin-{uuid4()}"
     password = "a-long-test-password"
     store = HistoryStore(dsn)
     store.initialize()
     store.set_password(alice, password)
     store.set_password(bob, password)
+    store.set_password(admin, password, system_admin=True)
     doc_id = f"DOC_{uuid4().hex}"
     store.save_upload("WS_TEST", doc_id, "1", "policy.txt", "CLEAN")
     assert store.workspace_uploads("WS_TEST")[(doc_id, "1")]["filename"] == "policy.txt"
@@ -33,6 +35,7 @@ def test_private_history_on_postgresql(monkeypatch):
     access = {alice, bob}
     doc_status = "APPROVED"
     model_calls = []
+    workspaces = []
 
     def answer(question, *, workspace_id, user_id):
         model_calls.append((workspace_id, user_id, question))
@@ -41,6 +44,13 @@ def test_private_history_on_postgresql(monkeypatch):
         ], context_documents=[("DOC_HISTORY", 1)])
 
     def gateway(request):
+        if request.url.path == "/fabric/admin/workspaces":
+            return httpx.Response(200, json=workspaces)
+        if request.url.path == "/fabric/workspaces" and request.method == "POST":
+            import json
+
+            workspaces.append({**json.loads(request.content), "is_active": True})
+            return httpx.Response(200, json={"status": "OK"})
         if request.url.path == "/fabric/workspaces":
             user = request.url.params["user_id"]
             if user == alice:
@@ -61,7 +71,7 @@ def test_private_history_on_postgresql(monkeypatch):
     real_client = httpx.Client
     history_path = "/workspaces/WS_TEST/conversations"
     chat_path = "/workspaces/WS_TEST/chat"
-    with TestClient(api) as first, TestClient(api) as second, real_client(transport=httpx.MockTransport(gateway)) as fabric:
+    with TestClient(api) as first, TestClient(api) as second, TestClient(api) as administrator, real_client(transport=httpx.MockTransport(gateway)) as fabric:
         monkeypatch.setattr(httpx, "Client", lambda **options: real_client(
             transport=httpx.MockTransport(gateway), **options,
         ))
@@ -71,6 +81,18 @@ def test_private_history_on_postgresql(monkeypatch):
         assert first.post("/auth/login", json={"user_id": alice, "password": "wrong"}).status_code == 401
         assert first.post("/auth/login", json={"user_id": alice, "password": password}).status_code == 200
         assert second.post("/auth/login", json={"user_id": bob, "password": password}).status_code == 200
+        assert first.get("/admin/workspaces").status_code == 403
+        assert first.post("/admin/workspaces", json={"name": "Blocked", "owner_id": bob}).status_code == 403
+        assert administrator.get("/admin/workspaces").status_code == 401
+        admin_login = administrator.post("/auth/login", json={"user_id": admin, "password": password})
+        assert admin_login.json()["is_system_admin"] is True
+        assert administrator.get("/auth/session").json()["is_system_admin"] is True
+        assert administrator.get("/admin/workspaces").json()["workspaces"] == []
+        assert administrator.post("/admin/workspaces", json={"name": "Unknown", "owner_id": "missing"}).status_code == 422
+        created_ws = administrator.post("/admin/workspaces", json={"name": "Finance", "owner_id": bob})
+        assert created_ws.status_code == 201 and created_ws.json()["owner_id"] == bob
+        assert created_ws.json()["workspace_id"].startswith("WS_")
+        assert administrator.get("/admin/workspaces").json()["workspaces"] == [created_ws.json()]
         assert first.get("/workspaces").json() == [{"workspace_id": "WS_TEST", "name": "Finance", "role": "End User"}]
         assert second.get("/workspaces", params={"user_id": alice}).json() == []
         assert first.post(chat_path, headers={"Origin": "https://other.example"}, json={"question": "Blocked write"}).status_code == 403

@@ -39,6 +39,14 @@ func TestListUserWorkspaces(t *testing.T) {
 	invoke("RevokeMember", "OPS", "alice")
 	invoke("AddMember", "MISSING", "alice", "End User")
 
+	var inventory []Workspace
+	if err := json.Unmarshal(invoke("ListWorkspaces"), &inventory); err != nil {
+		t.Fatal(err)
+	}
+	if len(inventory) != 3 || inventory[0].WorkspaceID != "FIN" || inventory[0].OwnerID != "alice" || !inventory[0].IsActive {
+		t.Fatalf("inventaire global inattendu : %+v", inventory)
+	}
+
 	want := []WorkspaceAccess{
 		{WorkspaceID: "FIN", Name: "Finance", Role: "Workspace Manager"},
 		{WorkspaceID: "HR", Name: "Human Resources", Role: "End User"},

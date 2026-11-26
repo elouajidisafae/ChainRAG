@@ -33,3 +33,7 @@ Sign in as a **Document Manager**, open **Documents**, choose a workspace and op
 Sign in as a different **Workspace Manager**, open **Review**, choose the same workspace, and open the pending version. Use **Download verified file** to inspect the submitted revision and select **Approve and activate**. The backend verifies IPFS and the indexed chunks before Fabric switches the active version. Open **Versions** again to see the new version **Active in chat** and the previous version **Superseded**. To reject a pending revision, enter a reason and select **Reject version**. The active version remains available to the chat, and a corrected upload receives the next unused version number.
 
 As a Workspace Manager, open **Documents → Versions**, select **Revoke active version**, enter a reason, then confirm. The version history and document list refresh to show **Revoked**. For a chat test, confirm the revoked document's ID is absent from the sources. A workspace that has other matching approved documents can still return an answer.
+
+## Workspace administration
+
+System administrators see **Administration** in the top navigation. They can create a workspace and assign an existing account as its manager. Follow the [backend setup](../backend/README.md#workspace-administration) to provision the role and deploy the workspace directory query.

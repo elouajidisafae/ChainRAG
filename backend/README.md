@@ -190,3 +190,22 @@ cd ~/chainrag/fabric/fabric-samples/test-network
 If the currently committed sequence differs, use that sequence plus one. Then restart the gateway and backend. The browser can stage a new version of an approved document and send it to Review. A different Workspace Manager activates it after the backend checks the file and verifies Qdrant. Version 1.6 also records rejection of a staged revision, including the reason. A corrected submission gets the next unused version number.
 
 A Workspace Manager can revoke an approved version from the version history. The interface sends the version the reviewer saw, and the chaincode rejects the operation if another version has become active. The file and indexed chunks remain available to the audit workflow. New chat requests exclude the revoked document.
+
+## Workspace administration
+
+A system administrator can list and create workspaces from **Administration**. The administrator chooses an existing application account as manager. Fabric creates the workspace and assigns that account the `Workspace Manager` role. System administration is an application-wide permission in PostgreSQL. It does not give the administrator access to other users' conversations or an automatic membership in each workspace.
+
+On a network with `workspace_governance` sequence 2, deploy the updated contract on the existing channel:
+
+```bash
+cd ~/chainrag/fabric/fabric-samples/test-network
+./network.sh deployCC -ccn workspace_governance -ccp ../../../blockchain/chaincodes/workspace_governance -ccl go -c chainrag-channel -ccv 1.2 -ccs 3
+```
+
+Use the current sequence plus one if your deployment differs. Restart the gateway and backend. From the repository root, with the backend virtual environment and PostgreSQL connection variables active, create a separate administrator account:
+
+```bash
+python -m backend.create_chat_user chainrag_admin --system-admin
+```
+
+Sign in as `chainrag_admin`, open **Administration**, enter a name and choose an existing account such as `import_demo`. After creation, sign in as the chosen manager and select the new workspace. The CLI remains the way to create local accounts for this version.
