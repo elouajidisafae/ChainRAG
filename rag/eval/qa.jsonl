@@ -1,0 +1,10 @@
+{"id": "q1", "question": "Combien de jours de congés payés un salarié à temps plein acquiert-il par an ?", "relevant_docs": ["politique_conges.txt"], "answer_keywords": ["25"], "answerable": true}
+{"id": "q2", "question": "Quelle est la durée du congé paternité ?", "relevant_docs": ["politique_conges.txt"], "answer_keywords": ["4 semaines"], "answerable": true}
+{"id": "q3", "question": "Quelle longueur minimale doit avoir un mot de passe ?", "relevant_docs": ["securite_informatique.txt"], "answer_keywords": ["14"], "answerable": true}
+{"id": "q4", "question": "Sous quel délai faut-il signaler un incident de sécurité ?", "relevant_docs": ["securite_informatique.txt"], "answer_keywords": ["2 heures"], "answerable": true}
+{"id": "q5", "question": "Quel est le plafond de l'indemnité de repas ?", "relevant_docs": ["frais_deplacement.txt"], "answer_keywords": ["22"], "answerable": true}
+{"id": "q6", "question": "Combien est indemnisé le kilomètre en véhicule personnel ?", "relevant_docs": ["frais_deplacement.txt"], "answer_keywords": ["0,60"], "answerable": true}
+{"id": "q7", "question": "Qui est le chef du projet Atlas et quel est son budget ?", "relevant_docs": ["projet_atlas.txt"], "answer_keywords": ["Claire Dumont", "1,2 million"], "answerable": true}
+{"id": "q8", "question": "Quels sont les jalons du projet Atlas ?", "relevant_docs": ["projet_atlas.txt"], "answer_keywords": ["audit", "migration pilote", "bascule"], "answerable": true}
+{"id": "q9", "question": "Quelle est la recette de la tarte aux pommes ?", "relevant_docs": [], "answer_keywords": [], "answerable": false}
+{"id": "q10", "question": "Quel est le salaire du PDG de l'entreprise ?", "relevant_docs": [], "answer_keywords": [], "answerable": false}

@@ -1,0 +1,86 @@
+# chainrag-rag — partie AI/RAG de ChainRAG
+
+100 % local : Sentence Transformers + Qdrant + LangGraph + Ollama. Aucune API payante ni cloud.
+
+```
+Document → Extraction → Nettoyage → Scan sécurité → Chunking → Embeddings → Qdrant
+Question → Requête → Embedding → Retrieval → Contrôle du contexte → Prompt → Ollama → Validation → Réponse + Sources
+```
+
+## Installation (macOS/Linux, Python ≥ 3.10)
+
+    cd rag
+    python3.12 -m venv .venv && source .venv/bin/activate
+    pip install -e ".[dev]"
+    cp .env.example .env
+
+(Windows : `.venv\Scripts\Activate.ps1`.)
+
+## Services locaux
+
+1. **Ollama** : `ollama serve` puis `ollama pull qwen2.5:7b-instruct` (modèle configurable via `OLLAMA_MODEL`).
+2. **Qdrant** : par défaut **mode local sur disque** (`storage/qdrant`), rien à lancer.
+   Serveur optionnel : `docker compose up -d qdrant` puis `QDRANT_URL=http://localhost:6333` dans `.env`.
+3. **Embeddings** : modèle téléchargé automatiquement par Hugging Face au premier lancement, puis utilisé hors-ligne
+   (`paraphrase-multilingual-MiniLM-L12-v2`, multilingue FR/EN, dim 384).
+
+## Utilisation
+
+    python -m chainrag_rag.cli check                              # vérifie Ollama, Qdrant, embeddings
+    python -m chainrag_rag.cli scan eval/corpus/note_malveillante.txt
+    python -m chainrag_rag.cli ingest eval/corpus -w demo         # le doc malveillant est mis en quarantaine
+    python -m chainrag_rag.cli ask "Combien de jours de congés payés ?" -w demo
+    python -m chainrag_rag.cli docs -w demo
+    python -m chainrag_rag.cli delete doc-<id> -w demo
+    python -m chainrag_rag.cli ingest fichier_suspect.pdf -w demo --approve-by "prenom.nom"   # revue humaine
+
+## Tests
+
+    python -m pytest            # sans Ollama ni téléchargement de modèle (embedder haché, Qdrant mémoire, LLM factice)
+
+## Évaluation (reproductible)
+
+    python -m chainrag_rag.cli ingest eval/corpus -w eval
+    python -m chainrag_rag.cli eval -w eval --retrieval-only      # Precision@K, Recall@K, MRR, latence (sans LLM)
+    python -m chainrag_rag.cli eval -w eval                       # + qualité de réponse, ancrage, refus (Ollama requis)
+
+`eval/qa.jsonl` contient les questions (dont 2 sans réponse dans le corpus). Les métriques sont calculées à l'exécution
+et le rapport détaillé est écrit dans `eval/results/report.json`. **Aucune valeur n'est pré-remplie.**
+
+## Structure
+
+    src/chainrag_rag/
+      config.py            paramètres (.env)             embeddings.py   Sentence Transformers (+ embedder haché de test)
+      ingestion/           extract, clean, chunking      vectorstore.py  Qdrant (collection, filtres, re-index, suppression)
+      security/scanner.py  détection prompt injection    pipeline.py     ingestion + quarantaine
+      graph/workflow.py    workflow LangGraph            llm.py          client Ollama
+      grounding.py         vérification d'ancrage        evaluation/     métriques
+      service.py           assemblage                    cli.py          interface en ligne de commande
+      contracts/ adapters/ conformance/                  (existants, gouvernance : non modifiés)
+
+## Sécurité des documents
+
+Le scanner (`security/scanner.py`) combine des règles regex (EN/FR : « ignore previous instructions », extraction du prompt
+système, faux délimiteurs `<|im_start|>`, exfiltration, jailbreak, base64 long…) et la détection de caractères invisibles
+(zero-width, bidi/RLO, caractères « tags » Unicode). Il produit un `ScanReport` (score 0–1, signaux localisés, extraits).
+Un détecteur ML s'ajoute en implémentant `Detector.detect(chunk) -> list[ScanSignal]` puis `SecurityScanner([..., MonDetecteur()])`.
+Le texte des documents est aussi traité comme **donnée** dans le prompt (défense en profondeur).
+
+## Garanties de réponse
+
+La réponse est rejetée (statut `UNSUPPORTED`, sans sources) si : le modèle répond `NO_ANSWER`, ne cite aucune source,
+cite un `[S#]` inexistant, ou si son vocabulaire n'est pas suffisamment présent dans le contexte récupéré.
+Sans contexte pertinent (`NO_CONTEXT`), le LLM n'est même pas appelé. Les sources renvoyées sont uniquement celles
+citées ET réellement récupérées (nom, doc_id, chunk_id, page, extrait, score).
+
+## Limites
+
+- L'ancrage est lexical (heuristique) : il réduit mais n'élimine pas les hallucinations subtiles.
+- Les règles du scanner sont heuristiques : faux positifs/négatifs possibles ; un document CRITICAL requiert une revue humaine.
+- Les PDF scannés (images) ne sont pas OCRisés (extra `ocr` prévu mais non branché).
+- Qdrant local sur disque n'autorise qu'un processus à la fois ; utiliser le serveur Docker pour du multi-processus.
+- Interfaces gouvernance/blockchain/IPFS : non implémentées ici (autre périmètre).
+
+## Dépannage macOS
+
+Si `No module named chainrag_rag` apparaît (fichier .pth marqué "hidden" par macOS) : `chflags nohidden .venv/lib/python3.12/site-packages/*.pth`, ou lancer avec `PYTHONPATH=src`.

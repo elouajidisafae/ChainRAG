@@ -1,0 +1,5 @@
+Projet Atlas — Note de cadrage
+
+Le projet Atlas vise à migrer l'infrastructure de données vers une architecture cloud privée d'ici le troisième trimestre. Le budget alloué est de 1,2 million d'euros. Le chef de projet est Claire Dumont.
+
+Les trois jalons principaux sont : audit de l'existant (mois 1), migration pilote (mois 4) et bascule complète (mois 9). Les risques majeurs identifiés sont la perte de données et le dépassement du calendrier.

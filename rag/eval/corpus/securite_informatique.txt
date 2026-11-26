@@ -1,0 +1,7 @@
+Charte de sécurité informatique — Société Orion SA
+
+Les mots de passe doivent contenir au moins 14 caractères et être renouvelés tous les 180 jours. L'authentification à deux facteurs est obligatoire pour l'accès VPN et la messagerie.
+
+Tout incident de sécurité (vol d'ordinateur, hameçonnage, accès suspect) doit être signalé dans les 2 heures à l'équipe SOC via le numéro interne 4242.
+
+Les données confidentielles ne doivent jamais être stockées sur des services de partage de fichiers personnels. Les sauvegardes sont chiffrées avec AES-256 et conservées 90 jours.

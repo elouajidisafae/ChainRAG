@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChainRAG — Secure Document Q&A</title>
+<meta name="description" content="Local test interface for ChainRAG: upload documents, scan them for prompt injection, and ask grounded questions with sources.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0a0b14; --panel:rgba(255,255,255,.045); --panel-2:rgba(255,255,255,.075); --line:rgba(255,255,255,.09);
+    --text:#e8eaf6; --muted:#8b90b0; --accent:#8b7cff; --accent-2:#35d3c3;
+    --ok:#3ddc97; --warn:#ffb454; --bad:#ff6b81; --radius:16px;
+  }
+  *{box-sizing:border-box;margin:0}
+  body{font-family:Inter,system-ui,sans-serif;color:var(--text);background:var(--bg);min-height:100vh;overflow-x:hidden;
+    background-image:radial-gradient(900px 500px at 8% -10%,rgba(139,124,255,.22),transparent 60%),
+                     radial-gradient(800px 500px at 100% 10%,rgba(53,211,195,.14),transparent 60%);
+    background-attachment:fixed}
+  .app{max-width:1280px;margin:0 auto;padding:28px 24px 40px;display:grid;grid-template-columns:380px 1fr;gap:22px}
+  header{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  .brand{display:flex;align-items:center;gap:14px}
+  .logo{width:44px;height:44px;border-radius:13px;display:grid;place-items:center;font-weight:700;font-size:20px;
+    background:linear-gradient(135deg,var(--accent),var(--accent-2));box-shadow:0 8px 28px rgba(139,124,255,.45)}
+  h1{font-size:22px;font-weight:700;letter-spacing:-.02em}
+  .tag{color:var(--muted);font-size:13px;margin-top:2px}
+  .pills{display:flex;gap:8px;flex-wrap:wrap}
+  .pill{display:flex;align-items:center;gap:8px;padding:7px 13px;border-radius:99px;font-size:12.5px;background:var(--panel);border:1px solid var(--line);color:var(--muted)}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+  .dot.ok{background:var(--ok);box-shadow:0 0 10px var(--ok)} .dot.bad{background:var(--bad);box-shadow:0 0 10px var(--bad)}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);backdrop-filter:blur(18px);padding:20px}
+  .card h2{font-size:13px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);font-weight:600;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center}
+  aside{display:flex;flex-direction:column;gap:18px}
+  label.field{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+  input[type=text]{width:100%;padding:10px 13px;border-radius:11px;background:rgba(0,0,0,.28);border:1px solid var(--line);color:var(--text);font:inherit;font-size:14px;outline:none;transition:.2s}
+  input[type=text]:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(139,124,255,.2)}
+  .drop{margin-top:14px;border:1.5px dashed rgba(255,255,255,.18);border-radius:14px;padding:26px 14px;text-align:center;cursor:pointer;transition:.25s;background:rgba(255,255,255,.02)}
+  .drop:hover,.drop.over{border-color:var(--accent);background:rgba(139,124,255,.09);transform:translateY(-1px)}
+  .drop .ico{font-size:30px;margin-bottom:6px}
+  .drop b{font-weight:600} .drop small{display:block;color:var(--muted);margin-top:4px;font-size:12px}
+  .btn{border:0;cursor:pointer;font:inherit;font-weight:600;font-size:13.5px;padding:10px 16px;border-radius:11px;color:#fff;
+    background:linear-gradient(135deg,var(--accent),#6a5cf0);transition:.2s;box-shadow:0 6px 18px rgba(106,92,240,.35)}
+  .btn:hover{transform:translateY(-1px);filter:brightness(1.1)} .btn:disabled{opacity:.5;cursor:not-allowed;transform:none}
+  .btn.ghost{background:var(--panel-2);box-shadow:none;border:1px solid var(--line);color:var(--text)}
+  .btn.danger{background:rgba(255,107,129,.15);color:var(--bad);box-shadow:none;border:1px solid rgba(255,107,129,.3)}
+  .btn.small{padding:5px 10px;font-size:12px;border-radius:8px}
+  .doc{display:flex;align-items:center;gap:11px;padding:11px 12px;border-radius:12px;background:var(--panel);border:1px solid var(--line);margin-bottom:8px;animation:in .35s ease}
+  .doc .name{font-size:13.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .doc .meta{font-size:11.5px;color:var(--muted);font-family:'JetBrains Mono',monospace}
+  .doc .grow{flex:1;min-width:0}
+  .empty{color:var(--muted);font-size:13px;text-align:center;padding:14px 0}
+  .quar{border-color:rgba(255,107,129,.4);background:linear-gradient(180deg,rgba(255,107,129,.09),rgba(255,107,129,.03))}
+  .okcard{border-color:rgba(61,220,151,.35)}
+  .verdict{display:inline-flex;align-items:center;gap:6px;font-weight:700;font-size:12px;padding:4px 10px;border-radius:99px;letter-spacing:.04em}
+  .v-CLEAN{background:rgba(61,220,151,.15);color:var(--ok)} .v-SUSPICIOUS{background:rgba(255,180,84,.15);color:var(--warn)} .v-CRITICAL{background:rgba(255,107,129,.16);color:var(--bad)}
+  .risk{height:7px;border-radius:9px;background:rgba(255,255,255,.08);overflow:hidden;margin:10px 0}
+  .risk i{display:block;height:100%;border-radius:9px;transition:width .8s cubic-bezier(.2,.8,.2,1)}
+  .sig{font-size:12px;padding:8px 10px;border-radius:9px;background:rgba(0,0,0,.25);margin-top:6px;border-left:3px solid var(--muted)}
+  .sig.CRITICAL{border-color:var(--bad)} .sig.MEDIUM{border-color:var(--warn)} .sig.LOW{border-color:#7aa2ff}
+  .sig code{display:block;color:var(--muted);font-family:'JetBrains Mono',monospace;font-size:11px;margin-top:3px;white-space:pre-wrap;word-break:break-word}
+  .row{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+  main{display:flex;flex-direction:column;min-height:calc(100vh - 140px)}
+  .chat{flex:1;display:flex;flex-direction:column;padding:0;overflow:hidden}
+  .chat-head{padding:18px 22px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}
+  .chat-head h2{margin:0}
+  .messages{flex:1;overflow-y:auto;padding:22px;display:flex;flex-direction:column;gap:16px;max-height:calc(100vh - 330px);min-height:360px}
+  .welcome{margin:auto;text-align:center;max-width:430px;color:var(--muted)}
+  .welcome .big{font-size:44px;margin-bottom:10px}
+  .welcome h3{color:var(--text);font-size:19px;margin-bottom:8px}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:16px}
+  .chip{padding:7px 12px;border-radius:99px;background:var(--panel-2);border:1px solid var(--line);font-size:12.5px;cursor:pointer;color:var(--text);transition:.2s}
+  .chip:hover{border-color:var(--accent);background:rgba(139,124,255,.15)}
+  .msg{max-width:88%;animation:in .35s ease}
+  .msg.user{align-self:flex-end;background:linear-gradient(135deg,var(--accent),#6a5cf0);padding:11px 16px;border-radius:16px 16px 4px 16px;font-size:14.5px}
+  .msg.bot{align-self:flex-start;background:var(--panel-2);border:1px solid var(--line);padding:16px 18px;border-radius:16px 16px 16px 4px;width:100%;max-width:100%}
+  .msg.bot .text{font-size:14.8px;line-height:1.65;white-space:pre-wrap}
+  .badge{display:inline-block;font-size:11px;font-weight:700;padding:3px 9px;border-radius:99px;margin-bottom:10px;letter-spacing:.05em}
+  .b-ANSWERED{background:rgba(61,220,151,.15);color:var(--ok)} .b-NO_CONTEXT,.b-UNSUPPORTED{background:rgba(255,180,84,.15);color:var(--warn)} .b-ERROR{background:rgba(255,107,129,.16);color:var(--bad)}
+  .src{margin-top:12px;padding:11px 13px;border-radius:11px;background:rgba(0,0,0,.28);border:1px solid var(--line);font-size:12.5px}
+  .src .top{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:5px}
+  .src .lbl{color:var(--accent-2);font-weight:700;font-family:'JetBrains Mono',monospace}
+  .src .ids{color:var(--muted);font-family:'JetBrains Mono',monospace;font-size:10.5px;word-break:break-all;margin-top:5px}
+  .src q{color:#c5c9e6;quotes:none;display:block;line-height:1.5}
+  .stats{display:flex;gap:14px;margin-top:12px;font-size:11.5px;color:var(--muted);flex-wrap:wrap}
+  .src-title{font-size:11px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);margin-top:14px}
+  .composer{display:flex;gap:10px;padding:16px 18px;border-top:1px solid var(--line)}
+  .composer input{flex:1;font-size:15px;padding:13px 16px}
+  .typing{display:flex;gap:5px;padding:6px 2px} .typing i{width:8px;height:8px;border-radius:50%;background:var(--accent);animation:b 1.1s infinite} .typing i:nth-child(2){animation-delay:.15s} .typing i:nth-child(3){animation-delay:.3s}
+  @keyframes b{0%,60%,100%{transform:translateY(0);opacity:.4}30%{transform:translateY(-6px);opacity:1}}
+  @keyframes in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+  .spin{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:s .7s linear infinite;vertical-align:-2px;margin-right:6px}
+  @keyframes s{to{transform:rotate(360deg)}}
+  .toast{position:fixed;bottom:24px;right:24px;padding:12px 18px;border-radius:12px;background:#1b1d33;border:1px solid var(--line);font-size:13.5px;box-shadow:0 12px 40px rgba(0,0,0,.5);transform:translateY(90px);opacity:0;transition:.35s;max-width:380px;z-index:9}
+  .toast.show{transform:none;opacity:1} .toast.err{border-color:var(--bad)}
+  ::-webkit-scrollbar{width:8px} ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.12);border-radius:9px}
+  @media(max-width:920px){.app{grid-template-columns:1fr}.messages{max-height:none}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <div class="logo">⛓</div>
+      <div><h1>ChainRAG</h1><div class="tag">Secure, grounded answers from your documents — 100% local</div></div>
+    </div>
+    <div class="pills">
+      <div class="pill"><span class="dot" id="dotLlm"></span><span id="llmTxt">Checking Ollama…</span></div>
+      <div class="pill"><span class="dot ok"></span><span id="embTxt">Embeddings</span></div>
+      <div class="pill">🗂 <span id="chunkTxt">– chunks</span></div>
+    </div>
+  </header>
+
+  <aside>
+    <section class="card" aria-label="Upload">
+      <h2>Add a document</h2>
+      <label class="field" for="ws">Workspace</label>
+      <input type="text" id="ws" value="demo" autocomplete="off">
+      <div class="drop" id="drop" tabindex="0">
+        <div class="ico">📄</div>
+        <b>Drop a file here or click</b>
+        <small>PDF · DOCX · TXT · MD — scanned for prompt injection first</small>
+      </div>
+      <input type="file" id="file" hidden accept=".pdf,.docx,.txt,.md" multiple>
+      <div id="uploadResults"></div>
+    </section>
+
+    <section class="card" aria-label="Documents">
+      <h2><span>Indexed documents</span><button class="btn ghost small" id="refresh">↻</button></h2>
+      <div id="docs"><div class="empty">No documents yet</div></div>
+    </section>
+  </aside>
+
+  <main>
+    <section class="card chat" aria-label="Chat">
+      <div class="chat-head">
+        <h2>Ask your documents</h2>
+        <label class="field" style="display:flex;gap:8px;align-items:center;margin:0">Top-K
+          <input type="text" id="topk" value="8" style="width:56px;padding:6px 8px;text-align:center"></label>
+      </div>
+      <div class="messages" id="msgs">
+        <div class="welcome" id="welcome">
+          <div class="big">🔎</div>
+          <h3>Upload a document, then ask anything</h3>
+          <p>Answers cite their sources. If the documents don't contain the answer, the system says so instead of guessing.</p>
+          <div class="chips" id="chips"></div>
+        </div>
+      </div>
+      <form class="composer" id="form">
+        <input type="text" id="q" placeholder="Ask a question about your documents…" autocomplete="off">
+        <button class="btn" id="send" type="submit">Ask</button>
+      </form>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ws = () => $('#ws').value.trim() || 'demo';
+function toast(t, err){ const e=$('#toast'); e.textContent=t; e.className='toast show'+(err?' err':''); clearTimeout(e._t); e._t=setTimeout(()=>e.className='toast',4200); }
+async function api(path, opts){
+  const r = await fetch(path, opts); let j=null; try{ j = await r.json(); }catch{}
+  if(!r.ok) throw new Error((j && (j.detail||j.error)) || r.statusText); return j;
+}
+
+async function status(){
+  try{
+    const s = await api('/api/status');
+    $('#dotLlm').className = 'dot ' + (s.ollama ? 'ok':'bad');
+    $('#llmTxt').textContent = s.ollama ? `Ollama · ${s.model}` : 'Ollama offline';
+    $('#llmTxt').title = s.ollama_error || '';
+    $('#embTxt').textContent = s.embedding_model || 'Embeddings';
+    $('#chunkTxt').textContent = (s.chunks ?? '–') + ' chunks';
+  }catch(e){ $('#llmTxt').textContent='Server error'; $('#dotLlm').className='dot bad'; }
+}
+
+async function loadDocs(){
+  const list = await api('/api/docs?workspace=' + encodeURIComponent(ws()));
+  const el = $('#docs');
+  if(!list.length){ el.innerHTML = '<div class="empty">No documents in this workspace</div>'; return; }
+  el.innerHTML = list.map(d => `
+    <div class="doc"><div style="font-size:20px">📘</div>
+      <div class="grow"><div class="name" title="${esc(d.filename)}">${esc(d.filename)}</div>
+      <div class="meta">${esc(d.doc_id)} · ${d.chunks} chunk${d.chunks>1?'s':''}</div></div>
+      <button class="btn danger small" data-del="${esc(d.doc_id)}">Delete</button></div>`).join('');
+  el.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    await api(`/api/docs/${b.dataset.del}?workspace=${encodeURIComponent(ws())}`, {method:'DELETE'});
+    toast('Document deleted'); refreshAll();
+  });
+}
+const refreshAll = () => { loadDocs().catch(e=>toast(e.message,true)); status(); };
+
+function reportHtml(r){
+  const rep = r.report; if(!rep) return '';
+  const pct = Math.round(rep.risk_score*100);
+  const col = rep.verdict==='CLEAN' ? 'var(--ok)' : rep.verdict==='SUSPICIOUS' ? 'var(--warn)' : 'var(--bad)';
+  const sigs = rep.signals.map(s => `<div class="sig ${s.severity}"><b>${esc(s.severity)}</b> · ${esc(s.rule_id)} — ${esc(s.message)}<code>${esc(s.excerpt)}</code></div>`).join('');
+  return `<div class="risk"><i style="width:${pct}%;background:${col}"></i></div>
+    <div style="font-size:12px;color:var(--muted)">Risk score ${rep.risk_score.toFixed(2)} · ${rep.signals.length} signal(s)</div>${sigs}`;
+}
+
+function showUpload(r){
+  const box = document.createElement('div');
+  const q = r.status === 'QUARANTINED';
+  box.className = 'doc ' + (q ? 'quar' : 'okcard'); box.style.display='block';
+  const v = r.report ? r.report.verdict : '';
+  box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <div class="name">${esc(r.filename)}</div>${v?`<span class="verdict v-${v}">${v}</span>`:''}</div>
+    <div class="meta" style="margin-top:4px">${r.status==='EMPTY'?'No readable text found (scanned image PDF?)':
+      q ? 'Blocked — NOT indexed, human review required' : `Indexed · ${r.indexed_chunks} chunks`}</div>
+    ${reportHtml(r)}
+    ${q ? `<div class="row"><input type="text" placeholder="Reviewer name" style="flex:1;min-width:120px" class="rev">
+      <button class="btn small ap">Approve & index</button><button class="btn danger small rj">Discard</button></div>` : ''}`;
+  $('#uploadResults').prepend(box);
+  if(q){
+    box.querySelector('.ap').onclick = async () => {
+      const reviewer = box.querySelector('.rev').value.trim();
+      if(!reviewer) return toast('Enter a reviewer name', true);
+      try{ await api('/api/approve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:r.token,reviewer})});
+        toast('Approved and indexed by ' + reviewer); box.remove(); refreshAll(); }catch(e){ toast(e.message,true); }
+    };
+    box.querySelector('.rj').onclick = async () => {
+      await api('/api/reject',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:r.token,reviewer:'-'})}); box.remove();
+    };
+  }
+}
+
+async function upload(files){
+  for(const f of files){
+    const fd = new FormData(); fd.append('file', f); fd.append('workspace', ws());
+    const drop = $('#drop'); drop.innerHTML = `<div class="ico"><span class="spin"></span></div><b>Scanning & indexing ${esc(f.name)}…</b>`;
+    try{ showUpload(await api('/api/upload',{method:'POST',body:fd})); }
+    catch(e){ toast(`${f.name}: ${e.message}`, true); }
+    drop.innerHTML = `<div class="ico">📄</div><b>Drop a file here or click</b><small>PDF · DOCX · TXT · MD — scanned for prompt injection first</small>`;
+  }
+  refreshAll();
+}
+const drop = $('#drop');
+drop.onclick = () => $('#file').click();
+drop.onkeydown = e => { if(e.key==='Enter') $('#file').click(); };
+$('#file').onchange = e => { upload([...e.target.files]); e.target.value=''; };
+['dragover','dragenter'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave','drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => upload([...e.dataTransfer.files]));
+$('#refresh').onclick = refreshAll; $('#ws').onchange = refreshAll;
+
+const msgs = $('#msgs');
+const history = [];
+function add(html, cls){ $('#welcome')?.remove(); const d=document.createElement('div'); d.className='msg '+cls; d.innerHTML=html; msgs.append(d); msgs.scrollTop=msgs.scrollHeight; return d; }
+const LABEL = {ANSWERED:'✓ ANSWERED FROM DOCUMENTS', NO_CONTEXT:'NO RELEVANT DOCUMENT FOUND', UNSUPPORTED:'NOT SUPPORTED BY DOCUMENTS', ERROR:'ERROR'};
+
+async function ask(question){
+  add(esc(question),'user');
+  const wait = add('<div class="typing"><i></i><i></i><i></i></div>','bot');
+  $('#send').disabled = true;
+  try{
+    const a = await api('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({question, workspace:ws(), top_k:parseInt($('#topk').value)||8, history:history.slice(-6)})});
+    history.push({role:'user',content:question},{role:'assistant',content:a.answer});
+    const src = a.sources.length ? `<div class="src-title">Sources (${a.sources.length})</div>` + a.sources.map(s => `
+      <div class="src"><div class="top"><span><span class="lbl">${esc(s.label)}</span> · <b>${esc(s.document_name)}</b>${s.page?` · page ${s.page}`:''}</span>
+      <span style="color:var(--muted)">${s.kind==='adjacent'?'adjacent passage':s.kind==='opening'?'document opening':'similarity '+s.score.toFixed(2)}</span></div>
+      <q>${esc(s.excerpt)}</q><div class="ids">doc ${esc(s.doc_id)} · chunk ${esc(s.chunk_id)}</div></div>`).join('') : '';
+    wait.innerHTML = `<span class="badge b-${a.status}">${LABEL[a.status]}</span>
+      <div class="text">${esc(a.answer)}</div>${src}
+      <div class="stats"><span>⏱ ${a.latency_s}s</span><span>retrieved ${a.retrieved} chunk(s)</span>${a.groundedness!=null?`<span>grounding ${a.groundedness}</span>`:''}${a.search_query&&a.search_query!==question?`<span title="Question rewritten for search">🔎 ${esc(a.search_query)}</span>`:''}</div>`;
+  }catch(e){ wait.innerHTML = `<span class="badge b-ERROR">ERROR</span><div class="text">${esc(e.message)}</div>`; }
+  $('#send').disabled = false; msgs.scrollTop = msgs.scrollHeight; $('#q').focus();
+}
+$('#form').onsubmit = e => { e.preventDefault(); const v=$('#q').value.trim(); if(!v) return; $('#q').value=''; ask(v); };
+
+['Summarize the key points of the document','What are the main deadlines or amounts mentioned?','Who is responsible for what?'].forEach(t => {
+  const c=document.createElement('div'); c.className='chip'; c.textContent=t; c.onclick=()=>{$('#q').value=t;$('#q').focus();}; $('#chips').append(c);
+});
+refreshAll(); setInterval(status, 15000);
+</script>
+</body>
+</html>
