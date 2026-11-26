@@ -94,6 +94,7 @@ class RagState(TypedDict, total=False):
     question: str
     history: list[dict]
     workspace_id: Optional[str]
+    user_id: Optional[str]
     doc_ids: Optional[list[str]]
     top_k: int
     query: str
@@ -176,6 +177,10 @@ class RagGraph:
     def retrieve(self, st: RagState) -> RagState:
         if st.get("error"):
             return {}
+        if self.fabric is not None:
+            workspace_id, user_id = st.get("workspace_id"), st.get("user_id")
+            if not workspace_id or not user_id or not self.fabric.can_query(workspace_id, user_id):
+                return {"hits": []}
         k = st.get("top_k") or self.s.top_k
         queries = list(dict.fromkeys([st.get("search_query") or st["query"], st["query"]]))
         merged: dict[str, RetrievedChunk] = {}
@@ -318,7 +323,8 @@ class RagGraph:
 
     # ---------- API ----------
     def ask(self, question: str, workspace_id: str | None = None, doc_ids: list[str] | None = None,
-            top_k: int | None = None, history: list[dict] | None = None) -> RagAnswer:
+            top_k: int | None = None, history: list[dict] | None = None, *,
+            user_id: str | None = None) -> RagAnswer:
         out = self.graph.invoke({"question": question, "workspace_id": workspace_id, "doc_ids": doc_ids,
-                                 "top_k": top_k or self.s.top_k, "history": history or []})
+                                 "top_k": top_k or self.s.top_k, "history": history or [], "user_id": user_id})
         return out["result"]

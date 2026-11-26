@@ -87,11 +87,13 @@ Si `No module named chainrag_rag` apparaît (fichier .pth marqué "hidden" par m
 
 ## Contrôle du statut Fabric avant génération
 
-Pour activer le contrôle, démarrez la passerelle décrite dans [le guide Fabric](../docs/hyperledger-fabric.md) et configurez `FABRIC_GATEWAY_URL=http://127.0.0.1:8001` dans `rag/.env` ou dans le terminal. Les requêtes doivent indiquer un workspace. Les documents indexés doivent avoir le même `doc_id` dans Qdrant et dans Fabric, par exemple via le paramètre `doc_id` de `IngestionPipeline.ingest_bytes`.
+Pour activer le contrôle, démarrez la passerelle décrite dans [le guide Fabric](../docs/hyperledger-fabric.md) et configurez `FABRIC_GATEWAY_URL=http://127.0.0.1:8001` dans `rag/.env` ou dans le terminal. Les requêtes doivent indiquer un workspace et un identifiant utilisateur fourni par le backend. Le graphe consulte les permissions Fabric avant la recherche avec le rôle `End User`. Les rôles de gestion admis par le chaincode passent aussi ce contrôle. Les documents indexés doivent avoir le même `doc_id` dans Qdrant et dans Fabric, par exemple via le paramètre `doc_id` de `IngestionPipeline.ingest_bytes`.
 
 Le graphe consulte la passerelle après la recherche et l’ajout des passages voisins. Il ne transmet au modèle que les passages dont le document est `APPROVED` dans le workspace demandé. Un document inconnu ou une erreur HTTP écarte les passages associés. La réécriture par le modèle et l’usage de l’historique sont suspendus dans ce mode pour éviter de réutiliser du contexte non vérifié.
 
-Ce premier raccordement vérifie le statut et le workspace. L’autorisation par utilisateur et les preuves d’intégrité des chunks restent à intégrer.
+Pour un essai en ligne de commande, utilisez `--user-id` avec un membre du workspace. Le script `python scripts/test_rag_fabric_reel.py` crée un workspace et un document de démonstration, puis compare un membre autorisé et un utilisateur hors workspace avant de révoquer le document. Il utilise un LLM factice et laisse des entrées de test dans Fabric.
+
+L’identifiant fourni est déclaratif pour ces essais. L’interface de démonstration doit être reliée à un backend qui transmet l’identité de la session authentifiée pour utiliser le contrôle Fabric. Les preuves d’intégrité des chunks restent à intégrer.
 
 Le test ci-dessous utilise une passerelle HTTP simulée et un LLM factice.
 

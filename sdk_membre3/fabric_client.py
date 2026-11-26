@@ -109,4 +109,4 @@ def fabric_revoke_member(workspace_id: str, user_id: str) -> dict:
 
 
 def fabric_check_user_permission(workspace_id: str, user_id: str, required_role: str) -> bool:
-    return bool(_query("workspace_governance", "CheckPermission", [workspace_id, user_id, required_role]))
+    return _query("workspace_governance", "CheckPermission", [workspace_id, user_id, required_role]) is True

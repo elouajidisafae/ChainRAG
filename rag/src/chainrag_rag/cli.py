@@ -56,7 +56,7 @@ def cmd_scan(args, svc):
 
 
 def cmd_ask(args, svc):
-    a = svc.rag.ask(args.question, workspace_id=args.workspace, top_k=args.top_k)
+    a = svc.rag.ask(args.question, workspace_id=args.workspace, top_k=args.top_k, user_id=args.user_id)
     print(f"[{a.status.value}] ({a.latency_s}s)\n{a.answer}")
     for s in a.sources:
         page = f", p.{s.page}" if s.page else ""
@@ -92,6 +92,7 @@ def main(argv=None) -> int:
     p.add_argument("--doc-id"); p.add_argument("--approve-by", help="approuve et indexe les docs en quarantaine (revue humaine)")
     p = sub.add_parser("scan"); p.add_argument("file")
     p = sub.add_parser("ask"); p.add_argument("question"); p.add_argument("-w", "--workspace"); p.add_argument("-k", "--top-k", type=int)
+    p.add_argument("--user-id", help="Identifiant du membre Fabric pour un test local")
     p = sub.add_parser("docs"); p.add_argument("-w", "--workspace")
     p = sub.add_parser("delete"); p.add_argument("doc_id"); p.add_argument("-w", "--workspace")
     p = sub.add_parser("migrate"); p.add_argument("old_collection", help="ancienne collection à ré-encoder (ex: chainrag_chunks)")

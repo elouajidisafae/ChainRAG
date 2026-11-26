@@ -302,6 +302,14 @@ def test_fabric_status_is_checked_again_before_generation(env, monkeypatch):
     record = {"doc_id": doc_id, "workspace_id": "ws1", "status": "APPROVED"}
 
     def gateway(request):
+        if request.url.path == "/fabric/permissions/check":
+            assert request.url.params["workspace_id"] == "ws1"
+            assert request.url.params["required_role"] == "End User"
+            user = request.url.params["user_id"]
+            if user == "offline":
+                raise httpx.ConnectError("gateway offline", request=request)
+            allowed = {"member": True, "outsider": False, "malformed": "false"}
+            return httpx.Response(200, json={"allowed": allowed[user]})
         assert request.url.path == f"/fabric/documents/{doc_id}"
         if record["status"] == "UNAVAILABLE":
             raise httpx.ConnectError("gateway offline", request=request)
@@ -314,16 +322,19 @@ def test_fabric_status_is_checked_again_before_generation(env, monkeypatch):
         llm = FakeLLM()
         graph = RagGraph(replace(settings, fabric_gateway_url="http://localhost:8001"), embedder, store, llm)
         question = "Combien de jours de congés payés ?"
-        assert graph.ask(question, workspace_id="ws1").status == AnswerStatus.ANSWERED
-        assert graph.ask(question).status == AnswerStatus.NO_CONTEXT
+        assert graph.ask(question, workspace_id="ws1", user_id="member").status == AnswerStatus.ANSWERED
+        assert graph.ask(question, user_id="member").status == AnswerStatus.NO_CONTEXT
+        assert graph.ask(question, workspace_id="ws1").status == AnswerStatus.NO_CONTEXT
+        for user_id in ("outsider", "offline", "malformed"):
+            assert graph.ask(question, workspace_id="ws1", user_id=user_id).status == AnswerStatus.NO_CONTEXT
 
         record["workspace_id"] = "ws2"
-        assert graph.ask(question, workspace_id="ws1").status == AnswerStatus.NO_CONTEXT
+        assert graph.ask(question, workspace_id="ws1", user_id="member").status == AnswerStatus.NO_CONTEXT
         record["workspace_id"] = "ws1"
 
         for status in ("PENDING", "REVOKED", "UNKNOWN", "UNAVAILABLE"):
             record["status"] = status
-            answer = graph.ask(question, workspace_id="ws1", history=[{"role": "assistant", "content": CLEAN}])
+            answer = graph.ask(question, workspace_id="ws1", user_id="member", history=[{"role": "assistant", "content": CLEAN}])
             assert answer.status == AnswerStatus.NO_CONTEXT
             assert not answer.sources
             assert not answer.retrieved
