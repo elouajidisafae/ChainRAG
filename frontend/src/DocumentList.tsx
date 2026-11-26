@@ -8,6 +8,7 @@ type DocumentRecord = {
   status: string;
   created_at: string;
   filename: string | null;
+  author_id: string;
   scan_verdict: string | null;
 };
 
@@ -26,15 +27,16 @@ const scanLabels: Record<string, string> = {
 
 function documentError(status: number) {
   if (status === 401) return 'Your session has expired. Reload the page to sign in again.';
-  if (status === 403) return 'You do not have permission for this action.';
+  if (status === 403) return 'Your role does not allow this decision, or the document needs a different reviewer.';
   if (status === 409) return 'The document is no longer pending or the supplied file name does not match the registered manifest.';
   if (status === 422) return 'Check the file name and review comment.';
   return 'This request failed. Check that ChainRAG and the Fabric gateway are running.';
 }
 
-export function DocumentList({ workspace, review = false, revision, onBusy }: {
+export function DocumentList({ workspace, review = false, userId, revision, onBusy }: {
   workspace: string;
   review?: boolean;
+  userId?: string | null;
   revision: number;
   onBusy: (busy: boolean) => void;
 }) {
@@ -134,7 +136,9 @@ export function DocumentList({ workspace, review = false, revision, onBusy }: {
             <span className={document.status === 'PENDING' ? 'pending-badge' : 'document-status'}>
               {statusLabels[document.status] ?? 'Unknown status'}
             </span>
-            {review && <button className="outline-button" disabled={pending} onClick={() => open(document)}>Review</button>}
+            {review && (document.author_id === userId || !document.author_id
+              ? <span className="document-status">Needs another reviewer</span>
+              : <button className="outline-button" disabled={pending} onClick={() => open(document)}>Review</button>)}
           </li>
         ))}
       </ul>}

@@ -125,9 +125,9 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
   const activeWorkspace = availableWorkspaces.find((item) => item.workspace_id === workspace);
   const [view, setView] = useState<'chat' | 'documents' | 'review'>('chat');
   const [uploading, setUploading] = useState(false);
-  const canUpload = activeWorkspace && ['Document Manager', 'Workspace Manager', 'System Administrator'].includes(activeWorkspace.role);
-  const canReview = activeWorkspace && ['Workspace Manager', 'System Administrator'].includes(activeWorkspace.role);
-  const showDocuments = view === 'documents' && Boolean(canUpload);
+  const canUpload = activeWorkspace?.role === 'Document Manager';
+  const canReview = activeWorkspace?.role === 'Workspace Manager';
+  const showDocuments = view === 'documents' && (canUpload || canReview);
   const showReview = view === 'review' && Boolean(canReview);
   const showChat = !showDocuments && !showReview;
   const [documentsRevision, setDocumentsRevision] = useState(0);
@@ -353,7 +353,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
             </button>
           )}
         </div>
-        {canUpload && (
+        {(canUpload || canReview) && (
           <nav className="workspace-nav" aria-label="Workspace navigation">
             <button className="outline-button" disabled={pending || uploading} aria-current={showChat ? 'page' : undefined}
               onClick={() => setView('chat')}><MessageSquare size={16} /> Chat</button>
@@ -384,13 +384,13 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
       {showReview ? <main className="main">
         <header className="topbar"><div className="topbar-title"><ShieldCheck size={18} /><h1>Review</h1></div></header>
         <div className="documents-content">
-          <DocumentList key={workspace} workspace={workspace} review revision={documentsRevision} onBusy={setUploading} />
+          <DocumentList key={workspace} workspace={workspace} review userId={session.user_id} revision={documentsRevision} onBusy={setUploading} />
         </div>
       </main> : showDocuments ? <main className="main">
         <header className="topbar"><div className="topbar-title"><FileText size={18} /><h1>Documents</h1></div></header>
         <div className="documents-content">
-          <Documents key={workspace} workspace={workspace} workspaceName={activeWorkspace?.name ?? workspace}
-            onUploading={setUploading} onUploaded={() => setDocumentsRevision((value) => value + 1)} />
+          {canUpload && <Documents key={workspace} workspace={workspace} workspaceName={activeWorkspace?.name ?? workspace}
+            onUploading={setUploading} onUploaded={() => setDocumentsRevision((value) => value + 1)} />}
           <DocumentList key={`list-${workspace}`} workspace={workspace} revision={documentsRevision} onBusy={setUploading} />
         </div>
       </main> : <main className="main">

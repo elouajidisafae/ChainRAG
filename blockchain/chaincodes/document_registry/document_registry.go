@@ -151,6 +151,9 @@ func (s *SmartContract) ActivateDocumentVersion(ctx contractapi.TransactionConte
 	if pending.Status != "PENDING" {
 		return fmt.Errorf("la version %s doit etre PENDING", version)
 	}
+	if pending.AuthorID == "" || validatorID == "" || pending.AuthorID == validatorID {
+		return fmt.Errorf("le validateur doit etre different de l'auteur de la version")
+	}
 	oldKey, err := versionKey(ctx, docID, active.Version)
 	if err != nil {
 		return err
@@ -231,6 +234,10 @@ func (s *SmartContract) ValidateDocument(ctx contractapi.TransactionContextInter
 
 	if doc.Status != "PENDING" {
 		return fmt.Errorf("le document doit etre PENDING pour etre valide ou rejete")
+	}
+
+	if doc.AuthorID == "" || validatorID == "" || doc.AuthorID == validatorID {
+		return fmt.Errorf("le validateur doit etre different de l'auteur de la version")
 	}
 
 	txTimestamp, err := ctx.GetStub().GetTxTimestamp()

@@ -15,7 +15,7 @@ APPROVAL = "/workspaces/WS_TEST/documents/DOC_APPROVAL/approve"
 
 
 @pytest.mark.parametrize("scenario, expected", [
-    ("valid", 200), ("denied", 403), ("already_approved", 409),
+    ("valid", 200), ("denied", 403), ("self_review", 403), ("already_approved", 409),
     ("bad_ipfs", 502), ("altered_chunks", 502),
 ])
 def test_approval_requires_verified_qdrant_chunks(monkeypatch, scenario, expected):
@@ -29,6 +29,7 @@ def test_approval_requires_verified_qdrant_chunks(monkeypatch, scenario, expecte
         "doc_id": "DOC_APPROVAL", "workspace_id": "WS_TEST", "status": "PENDING", "version": "1",
         "ipfs_cid": "test-cid", "sha256_hash": prepared.sha256, "merkle_format": FORMAT,
         "merkle_root": root, "chunk_count": len(prepared.chunks),
+        "author_id": "workspace_manager" if scenario == "self_review" else "document_manager",
     }
     if scenario == "already_approved":
         record["status"] = "APPROVED"
@@ -45,9 +46,10 @@ def test_approval_requires_verified_qdrant_chunks(monkeypatch, scenario, expecte
     def gateway(request):
         path = request.url.path
         events.append(path)
-        if path == "/fabric/permissions/check":
-            assert request.url.params["required_role"] == "Workspace Manager"
-            return httpx.Response(200, json={"allowed": scenario != "denied"})
+        if path == "/fabric/workspaces":
+            assert request.url.params["user_id"] == "workspace_manager"
+            role = "Document Manager" if scenario == "denied" else "Workspace Manager"
+            return httpx.Response(200, json=[{"workspace_id": "WS_TEST", "name": "Test", "role": role}])
         if path == "/fabric/documents/DOC_APPROVAL":
             return httpx.Response(200, json=record)
         if path == "/ipfs/download/test-cid":

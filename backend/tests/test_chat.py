@@ -23,16 +23,17 @@ def test_chat_uses_verified_sources_and_stops_after_revocation(monkeypatch):
     record = {
         "doc_id": "DOC_CHAT", "workspace_id": "WS_TEST", "status": "PENDING", "version": "1",
         "ipfs_cid": "test-cid", "sha256_hash": prepared.sha256, "merkle_format": FORMAT,
-        "merkle_root": root, "chunk_count": len(prepared.chunks),
+        "merkle_root": root, "chunk_count": len(prepared.chunks), "author_id": "document_manager",
     }
     model_calls = []
     allow_chat = True
 
     def gateway(request):
         path = request.url.path
+        if path == "/fabric/workspaces":
+            return httpx.Response(200, json=[{"workspace_id": "WS_TEST", "name": "Test", "role": "Workspace Manager"}])
         if path == "/fabric/permissions/check":
-            role = request.url.params["required_role"]
-            return httpx.Response(200, json={"allowed": role == "Workspace Manager" or allow_chat})
+            return httpx.Response(200, json={"allowed": allow_chat})
         if path == "/fabric/documents/DOC_CHAT":
             return httpx.Response(200, json=record)
         if path == "/ipfs/download/test-cid":

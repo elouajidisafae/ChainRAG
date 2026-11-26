@@ -25,6 +25,7 @@ def main():
     gateway = "http://127.0.0.1:8001"
     doc_id = f"DOC_TEST_RAG_{uuid4().hex}"
     workspace = f"WS_TEST_RAG_{uuid4().hex}"
+    uploader = "test_rag_uploader"
     member = "test_member"
     outsider = "test_outsider"
     content = "La politique des congés prévoit 25 jours de congés payés par an.".encode()
@@ -47,10 +48,13 @@ def main():
         api.post("/fabric/members", json={
             "workspace_id": workspace, "user_id": member, "role": "End User",
         }).raise_for_status()
+        api.post("/fabric/members", json={
+            "workspace_id": workspace, "user_id": uploader, "role": "Document Manager",
+        }).raise_for_status()
         upload = api.post("/ipfs/upload", files={"file": ("conges.txt", content)}).raise_for_status().json()
         api.post("/fabric/documents/register-with-merkle", json={
             "doc_id": doc_id, "ipfs_cid": upload["cid"], "sha256_hash": upload["sha256_hash"],
-            "workspace_id": workspace, "author_id": "test_rag", "version": str(prepared.version),
+            "workspace_id": workspace, "author_id": uploader, "version": str(prepared.version),
             "merkle_root": root, "merkle_format": FORMAT, "chunk_count": len(prepared.chunks),
         }).raise_for_status()
         api.post("/fabric/documents/validate", json={
@@ -89,7 +93,7 @@ def main():
         upload_v2 = api.post("/ipfs/upload", files={"file": ("conges.txt", revised)}).raise_for_status().json()
         api.post(f"/fabric/documents/{doc_id}/versions", json={
             "version": "2", "sha256_hash": upload_v2["sha256_hash"], "ipfs_cid": upload_v2["cid"],
-            "author_id": "test_rag", "merkle_root": root_v2, "merkle_format": FORMAT,
+            "author_id": uploader, "merkle_root": root_v2, "merkle_format": FORMAT,
             "chunk_count": len(v2.chunks),
         }).raise_for_status()
         indexed_v2 = pipeline.ingest_bytes(revised, "conges.txt", workspace, doc_id=doc_id, version=2)

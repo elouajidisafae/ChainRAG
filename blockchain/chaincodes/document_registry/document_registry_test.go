@@ -30,6 +30,12 @@ func TestRegisterDocumentWithMerkle(t *testing.T) {
 
 	root := strings.Repeat("a", 64)
 	invoke("tx1", "RegisterDocumentWithMerkle", "DOC", "sha256", "cid", "WS", "1", "author", root, "chainrag-chunks-v1", "3")
+	selfReview := stub.MockInvoke("self-v1", [][]byte{
+		[]byte("ValidateDocument"), []byte("DOC"), []byte("author"), []byte("APPROVE"), []byte("self"),
+	})
+	if selfReview.Status == 200 {
+		t.Fatal("auteur autorisé à approuver sa propre version")
+	}
 	invoke("tx2", "ValidateDocument", "DOC", "manager", "APPROVE", "ok")
 	var doc Document
 	if err := json.Unmarshal(invoke("tx3", "GetDocument", "DOC"), &doc); err != nil {
@@ -53,6 +59,12 @@ func TestRegisterDocumentWithMerkle(t *testing.T) {
 	}
 	if pending := read("tx6", "GetDocumentVersion", "DOC", "2"); pending.Status != "PENDING" {
 		t.Fatalf("nouvelle version avant bascule : %+v", pending)
+	}
+	selfActivation := stub.MockInvoke("self-v2", [][]byte{
+		[]byte("ActivateDocumentVersion"), []byte("DOC"), []byte("2"), []byte("author"), []byte("self"),
+	})
+	if selfActivation.Status == 200 {
+		t.Fatal("auteur autorisé à activer sa propre version")
 	}
 	invoke("tx7", "ActivateDocumentVersion", "DOC", "2", "manager", "ok")
 	if current := read("tx8", "GetDocument", "DOC"); current.Version != "2" || current.Status != "APPROVED" || current.IPFSCID != "cid-v2" {

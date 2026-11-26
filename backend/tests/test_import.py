@@ -10,7 +10,7 @@ from chainrag_rag.contracts.hashing import sha256_hex
 CONTENT = "Le règlement prévoit 25 jours de congés payés.".encode()
 
 
-def import_via_api(monkeypatch, *, allowed=True, stored=CONTENT, filename="conges.txt"):
+def import_via_api(monkeypatch, *, role="Document Manager", stored=CONTENT, filename="conges.txt"):
     monkeypatch.setenv("CHAINRAG_DEV_USER_ID", "document_manager")
     calls = []
     submitted = {}
@@ -19,12 +19,9 @@ def import_via_api(monkeypatch, *, allowed=True, stored=CONTENT, filename="conge
     def gateway(request):
         calls.append((request.method, request.url.path))
         path = request.url.path
-        if path == "/fabric/permissions/check":
-            assert dict(request.url.params) == {
-                "workspace_id": "WS_TEST", "user_id": "document_manager",
-                "required_role": "Document Manager",
-            }
-            return httpx.Response(200, json={"allowed": allowed})
+        if path == "/fabric/workspaces":
+            assert dict(request.url.params) == {"user_id": "document_manager"}
+            return httpx.Response(200, json=[{"workspace_id": "WS_TEST", "name": "Test", "role": role}])
         if path == "/ipfs/upload":
             assert CONTENT in request.read()
             return httpx.Response(200, json={"cid": "test-cid", "sha256_hash": sha256_hex(CONTENT)})
@@ -47,7 +44,7 @@ def test_import_checks_ipfs_before_registering_pending(monkeypatch):
     assert response.status_code == 201
     result = response.json()
     assert [path for _, path in calls] == [
-        "/fabric/permissions/check", "/ipfs/upload", "/ipfs/download/test-cid",
+        "/fabric/workspaces", "/ipfs/upload", "/ipfs/download/test-cid",
         "/fabric/documents/register-with-merkle",
     ]
     assert result["status"] == "PENDING"
@@ -60,9 +57,9 @@ def test_import_checks_ipfs_before_registering_pending(monkeypatch):
 
 
 def test_import_rejects_user_without_permission(monkeypatch):
-    response, calls, _ = import_via_api(monkeypatch, allowed=False)
+    response, calls, _ = import_via_api(monkeypatch, role="Workspace Manager")
     assert response.status_code == 403
-    assert calls == [("GET", "/fabric/permissions/check")]
+    assert calls == [("GET", "/fabric/workspaces")]
 
 
 def test_import_rejects_altered_ipfs_file_before_fabric_write(monkeypatch):
@@ -75,4 +72,4 @@ def test_import_rejects_altered_ipfs_file_before_fabric_write(monkeypatch):
 def test_import_rejects_unsupported_format_before_storage(monkeypatch):
     response, calls, _ = import_via_api(monkeypatch, filename="conges.exe")
     assert response.status_code == 422
-    assert calls == [("GET", "/fabric/permissions/check")]
+    assert calls == [("GET", "/fabric/workspaces")]

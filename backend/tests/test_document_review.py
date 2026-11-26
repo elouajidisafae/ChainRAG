@@ -13,18 +13,18 @@ PATH = "/workspaces/WS_TEST/documents"
 def test_document_list_and_review_are_scoped_to_the_workspace(monkeypatch):
     monkeypatch.setenv("CHAINRAG_DEV_USER_ID", "manager")
     record = {
-        "doc_id": "DOC_TEST", "workspace_id": "WS_TEST", "version": "1", "status": "PENDING",
+        "doc_id": "DOC_TEST", "author_id": "uploader", "workspace_id": "WS_TEST", "version": "1", "status": "PENDING",
         "created_at": "2026-11-26T12:00:00Z", "ipfs_cid": "example-cid", "sha256_hash": sha256_hex(CONTENT),
     }
-    allowed = False
+    role = "End User"
     valid_file = True
     decisions = []
     real_client = httpx.Client
 
     def gateway(request):
         path = request.url.path
-        if path == "/fabric/permissions/check":
-            return httpx.Response(200, json={"allowed": allowed})
+        if path == "/fabric/workspaces":
+            return httpx.Response(200, json=[{"workspace_id": "WS_TEST", "name": "Test", "role": role}])
         if path == "/fabric/documents":
             assert request.url.params["workspace_id"] == "WS_TEST"
             return httpx.Response(200, json=[record, dict(record, workspace_id="OTHER", doc_id="DOC_PRIVATE")])
@@ -44,7 +44,13 @@ def test_document_list_and_review_are_scoped_to_the_workspace(monkeypatch):
         assert api.get(PATH).status_code == 403
         assert api.get(f"{PATH}/DOC_TEST/file").status_code == 403
         assert api.post(f"{PATH}/DOC_TEST/reject", json={"comment": "Found an error"}).status_code == 403
-        allowed = True
+        role = "Document Manager"
+        assert api.get(PATH).status_code == 200
+        assert api.post(f"{PATH}/DOC_TEST/reject", json={"comment": "Found an error"}).status_code == 403
+        role = "Workspace Manager"
+        record["author_id"] = "manager"
+        assert api.post(f"{PATH}/DOC_TEST/reject", json={"comment": "Self review"}).status_code == 403
+        record["author_id"] = "uploader"
         assert [item["doc_id"] for item in api.get(PATH).json()] == ["DOC_TEST"]
         response = api.get(f"{PATH}/DOC_TEST/file")
         assert response.content == CONTENT and response.headers["content-disposition"].startswith("attachment;")

@@ -44,6 +44,7 @@ class DocumentListItem(BaseModel):
     version: str
     status: str
     created_at: str
+    author_id: str
     filename: str | None = None
     scan_verdict: str | None = None
 
@@ -127,6 +128,21 @@ def require_role(gateway: httpx.Client, workspace_id: str, user_id: str, role: s
         raise HTTPException(403, "Cet utilisateur n’a pas le rôle requis dans cet espace.")
 
 
+def fetch_workspaces(gateway: httpx.Client, user_id: str) -> list[WorkspaceAccess]:
+    records = gateway.get("/fabric/workspaces", params={"user_id": user_id}).raise_for_status().json()
+    return WORKSPACE_LIST.validate_python(records)
+
+
+def require_document_role(gateway: httpx.Client, workspace_id: str, user_id: str, *roles: str) -> None:
+    if not any(item.workspace_id == workspace_id and item.role in roles for item in fetch_workspaces(gateway, user_id)):
+        raise HTTPException(403, "Your assigned workspace role does not allow this action.")
+
+
+def require_independent_reviewer(record: dict, user_id: str) -> None:
+    if not record.get("author_id") or record["author_id"] == user_id:
+        raise HTTPException(403, "This document needs a reviewer other than its submitter.")
+
+
 def create_app() -> FastAPI:
     settings = Settings.from_env()
     gateway_url = settings.fabric_gateway_url or "http://127.0.0.1:8001"
@@ -208,8 +224,7 @@ def create_app() -> FastAPI:
     def list_workspaces(user_id: str = Depends(require_user)):
         try:
             with httpx.Client(base_url=gateway_url, timeout=15) as gateway:
-                result = gateway.get("/fabric/workspaces", params={"user_id": user_id}).raise_for_status().json()
-            return WORKSPACE_LIST.validate_python(result)
+                return fetch_workspaces(gateway, user_id)
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not load workspaces from Fabric.") from exc
 
@@ -250,7 +265,7 @@ def create_app() -> FastAPI:
     def list_documents(workspace_id: str, user_id: str = Depends(require_user)):
         try:
             with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
-                require_role(gateway, workspace_id, user_id, "Document Manager")
+                require_document_role(gateway, workspace_id, user_id, "Document Manager", "Workspace Manager")
                 records = gateway.get("/fabric/documents", params={
                     "workspace_id": workspace_id,
                 }).raise_for_status().json()
@@ -265,6 +280,7 @@ def create_app() -> FastAPI:
                 documents.append(DocumentListItem(
                     doc_id=record.get("doc_id"), version=record.get("version"),
                     status=record.get("status"), created_at=record.get("created_at"),
+                    author_id=record.get("author_id", ""),
                     filename=saved.get("filename"), scan_verdict=saved.get("scan_verdict"),
                 ))
             return sorted(documents, key=lambda doc: (doc.created_at, doc.doc_id), reverse=True)
@@ -279,7 +295,7 @@ def create_app() -> FastAPI:
     def import_document(workspace_id: str, file: UploadFile = File(...), user_id: str = Depends(require_user)) -> ImportedDocument:
         try:
             with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
-                require_role(gateway, workspace_id, user_id, "Document Manager")
+                require_document_role(gateway, workspace_id, user_id, "Document Manager")
 
                 data = file.file.read(MAX_UPLOAD_BYTES + 1)
                 if len(data) > MAX_UPLOAD_BYTES:
@@ -342,8 +358,9 @@ def create_app() -> FastAPI:
     def approve_document(workspace_id: str, doc_id: str, request: ApprovalRequest, user_id: str = Depends(require_user)) -> ApprovedDocument:
         try:
             with approval_lock, httpx.Client(base_url=gateway_url, timeout=60) as gateway:
-                require_role(gateway, workspace_id, user_id, "Workspace Manager")
+                require_document_role(gateway, workspace_id, user_id, "Workspace Manager")
                 record = fetch_document(gateway, workspace_id, doc_id)
+                require_independent_reviewer(record, user_id)
                 if record.get("status") != "PENDING" or record.get("version") != "1":
                     raise HTTPException(409, "La version 1 doit être en attente de validation.")
                 cid = record.get("ipfs_cid")
@@ -404,7 +421,7 @@ def create_app() -> FastAPI:
     def review_file(workspace_id: str, doc_id: str, user_id: str = Depends(require_user)):
         try:
             with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
-                require_role(gateway, workspace_id, user_id, "Workspace Manager")
+                require_document_role(gateway, workspace_id, user_id, "Workspace Manager")
                 record = fetch_document(gateway, workspace_id, doc_id)
                 cid = record.get("ipfs_cid")
                 if not isinstance(cid, str) or not cid:
@@ -428,8 +445,9 @@ def create_app() -> FastAPI:
             raise HTTPException(422, "A rejection reason is required.")
         try:
             with approval_lock, httpx.Client(base_url=gateway_url, timeout=60) as gateway:
-                require_role(gateway, workspace_id, user_id, "Workspace Manager")
+                require_document_role(gateway, workspace_id, user_id, "Workspace Manager")
                 record = fetch_document(gateway, workspace_id, doc_id)
+                require_independent_reviewer(record, user_id)
                 if record.get("status") != "PENDING" or record.get("version") != "1":
                     raise HTTPException(409, "Only a pending first version can be rejected here.")
                 result = gateway.post("/fabric/documents/validate", json={
@@ -486,7 +504,7 @@ def create_app() -> FastAPI:
             raise HTTPException(422, "Préciser le motif de révocation.")
         try:
             with approval_lock, httpx.Client(base_url=gateway_url, timeout=60) as gateway:
-                require_role(gateway, workspace_id, user_id, "Workspace Manager")
+                require_document_role(gateway, workspace_id, user_id, "Workspace Manager")
                 record = fetch_document(gateway, workspace_id, doc_id)
                 if record.get("status") != "APPROVED":
                     raise HTTPException(409, "Seule une version approuvée peut être révoquée par cette route.")

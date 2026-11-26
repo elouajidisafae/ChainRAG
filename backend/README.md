@@ -6,7 +6,7 @@ Le dépôt renvoie le verdict du scan, le CID, les empreintes et le nombre de ch
 
 ## Essai sous Ubuntu WSL2
 
-Démarrer Fabric, IPFS et la passerelle sur le port 8001. Créer un espace de démonstration dont l’utilisateur local sera propriétaire. Fabric donne à ce propriétaire le rôle `Workspace Manager`, qui passe le contrôle d’import de l’espace. Utiliser un autre identifiant d’espace si celui-ci existe déjà.
+Démarrer Fabric, IPFS et la passerelle sur le port 8001. Créer un espace de démonstration dont l’utilisateur local sera propriétaire. Fabric donne au propriétaire le rôle `Workspace Manager` pour examiner les dépôts. L’import exige le rôle distinct `Document Manager`. Utiliser un autre identifiant d’espace si celui-ci existe déjà.
 
 ```bash
 curl -fsS -X POST http://127.0.0.1:8001/fabric/workspaces \
@@ -14,11 +14,19 @@ curl -fsS -X POST http://127.0.0.1:8001/fabric/workspaces \
   -d '{"workspace_id":"WS_IMPORT_DEMO","name":"Import de test","owner_id":"import_demo"}'
 ```
 
+Ajouter un compte de dépôt à l’espace via la passerelle de développement :
+
+```bash
+curl -fsS http://127.0.0.1:8001/fabric/members \
+  -H 'Content-Type: application/json' \
+  -d '{"workspace_id":"WS_IMPORT_DEMO","user_id":"document_demo","role":"Document Manager"}'
+```
+
 Depuis la racine du dépôt, utiliser l’environnement RAG et lancer le backend dans un terminal dédié.
 
 ```bash
 source rag/.venv/bin/activate
-CHAINRAG_DEV_USER_ID=import_demo python -m uvicorn backend.app:create_app --factory --host 127.0.0.1 --port 8002
+CHAINRAG_DEV_USER_ID=document_demo python -m uvicorn backend.app:create_app --factory --host 127.0.0.1 --port 8002
 ```
 
 `CHAINRAG_DEV_USER_ID` fixe l’identité du processus pour les tests en local. Ne pas exposer ce serveur sur le réseau. L’identité issue d’une session authentifiée sera nécessaire pour l’utiliser avec plusieurs personnes. `FABRIC_GATEWAY_URL` peut indiquer une autre adresse de passerelle.
@@ -40,7 +48,7 @@ python -m pytest -q backend/tests rag/tests
 
 ## Approuver et vérifier l’indexation
 
-Après le dépôt, le propriétaire du workspace peut approuver la version 1. Relancer le backend avec des embeddings de démonstration pour cet essai CPU. La collection et le chemin Qdrant ci-dessous sont dédiés à la démo.
+Après le dépôt, un `Workspace Manager` différent du déposant peut approuver la version 1. En mode démo, arrêter le backend d’import et le relancer avec `import_demo`. Relancer le backend avec des embeddings de démonstration pour cet essai CPU. La collection et le chemin Qdrant ci-dessous sont dédiés à la démo.
 
 ```bash
 source rag/.venv/bin/activate
@@ -153,15 +161,17 @@ Restart the Fabric gateway and the application backend, then reload the frontend
 
 ## Document list and first-version review
 
-The **Documents** view lists the current record of each document in the selected workspace. **Review** shows pending first versions to workspace managers. A reviewer can download the SHA-256-verified original, approve it after the existing Qdrant checks, or reject it with a reason. This review queue covers the first version. Pending later versions continue to use the separate version workflow.
+The **Documents** view lists the current record of each document in the selected workspace. **Review** shows pending first versions to workspace managers. Only a Document Manager can upload. Only a Workspace Manager can decide, and Fabric blocks a decision by the document author. A reviewer can download the SHA-256-verified original, approve it after the existing Qdrant checks, or reject it with a reason. This review queue covers the first version. Pending later versions continue to use the separate version workflow.
 
 Fabric is the source of document status. PostgreSQL retains the filename and scan verdict for new uploads. For an older upload without stored metadata, the list uses the document ID and approval asks for the original filename, including its extension.
 
-On a network already running document registry version 1.2, sequence 3, deploy the listing and validation changes with both peers and the orderer running:
+Deploy the document registry changes with both peers and the orderer running. If the registry is currently at sequence 4, run:
 
 ```bash
 cd ~/chainrag/fabric/fabric-samples/test-network
-./network.sh deployCC -ccn document_registry -ccp ../../../blockchain/chaincodes/document_registry -ccl go -c chainrag-channel -ccv 1.3 -ccs 4
+./network.sh deployCC -ccn document_registry -ccp ../../../blockchain/chaincodes/document_registry -ccl go -c chainrag-channel -ccv 1.4 -ccs 5
 ```
 
-Restart the gateway and application backend after deployment. PostgreSQL creates the metadata table during backend startup.
+If the registry is still at sequence 3, use `-ccv 1.4 -ccs 4` instead. Restart the application backend after deployment. In signed-in mode, create a local login for the Fabric member `document_demo` with `python -m backend.create_chat_user document_demo`. Use `import_demo` to review that user's upload. A prior document submitted by `import_demo` needs another Workspace Manager for a decision.
+
+The backend checks the exact workspace role of the session account. The chaincode compares the submitted author and reviewer IDs. The development gateway still signs with the shared Org1 identity and should remain internal.
