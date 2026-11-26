@@ -9,6 +9,7 @@ ChainRAG associe un RAG documentaire à Hyperledger Fabric et IPFS. Fabric déci
 | [blockchain/chaincodes/](blockchain/chaincodes) | Contrats Go du registre documentaire et de la gouvernance des workspaces. |
 | [blockchain/gateway/](blockchain/gateway) | Passerelle FastAPI et clients Fabric et IPFS. |
 | [infra/ipfs/](infra/ipfs) | Configuration Docker Compose du nœud Kubo. |
+| [backend/](backend) | API applicative de dépôt et vérification du document avant son inscription dans Fabric. |
 | [rag/](rag) | Pipeline RAG, tests et démonstration sur le réseau réel. |
 | [audit/org2/](audit/org2) | Vérificateur CLI pour lire le registre via le pair Org2. |
 | [docs/](docs) | Documentation de l’architecture et du démarrage. |

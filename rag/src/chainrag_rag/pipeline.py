@@ -57,10 +57,9 @@ class IngestResult:
         return head + ("\n" + format_report(self.report, self.filename) if self.report and self.status == IngestStatus.QUARANTINED else "")
 
 
-class IngestionPipeline:
-    def __init__(self, settings: Settings, embedder: Embedder, store: QdrantStore,
-                 scanner: SecurityScanner | None = None):
-        self.settings, self.embedder, self.store = settings, embedder, store
+class DocumentPreparer:
+    def __init__(self, settings: Settings, scanner: SecurityScanner | None = None):
+        self.settings = settings
         self.scanner = scanner or SecurityScanner()
         self.chunk_config = ChunkConfig(settings.chunk_size, settings.chunk_overlap)
 
@@ -87,6 +86,13 @@ class IngestionPipeline:
         clean = strip_invisible(c.text)
         return c if clean == c.text else dataclasses.replace(
             c, text=clean, chunk_hash=sha256_hex(clean.encode("utf-8")))
+
+
+class IngestionPipeline(DocumentPreparer):
+    def __init__(self, settings: Settings, embedder: Embedder, store: QdrantStore,
+                 scanner: SecurityScanner | None = None):
+        super().__init__(settings, scanner)
+        self.embedder, self.store = embedder, store
 
     def _index(self, r: IngestResult, extra: dict) -> int:
         vectors = self.embedder.embed_documents([c.text for c in r.chunks])
