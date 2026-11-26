@@ -29,12 +29,14 @@ h1, h2, h3, p { margin: 0; }
 .shell {
   display: grid;
   grid-template-columns: 226px minmax(0, 1fr) 306px;
+  grid-template-rows: auto minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
   min-height: 500px;
 }
 .shell.sources-closed { grid-template-columns: 226px minmax(0, 1fr); }
 .sidebar {
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 22px;
@@ -211,10 +213,10 @@ h1, h2, h3, p { margin: 0; }
 }
 @media (max-width: 820px) {
   .shell, .shell.sources-closed { grid-template-columns: 168px minmax(0, 1fr); }
-  .source-panel { position: fixed; inset: 65px 0 0 auto; z-index: 2; width: min(330px, 90vw); box-shadow: -14px 0 40px #0007; }
+  .source-panel { position: fixed; inset: 124px 0 0 auto; z-index: 2; width: min(330px, 90vw); box-shadow: -14px 0 40px #0007; }
 }
 @media (max-width: 590px) {
-  .shell, .shell.sources-closed { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .shell, .shell.sources-closed { grid-template-columns: 1fr; grid-template-rows: auto auto minmax(0, 1fr); }
   .sidebar { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px; border-right: 0; border-bottom: 1px solid var(--line); }
   .brand { font-size: 17px; gap: 5px; }
   .brand-icon { width: 29px; height: 29px; }
@@ -259,9 +261,7 @@ h1, h2, h3, p { margin: 0; }
 .workspace-role { padding-inline: 3px; color: var(--muted); font-size: 11px; }
 @media (max-width: 590px) { .workspace-select { max-width: 40vw; font-size: 11px; } .workspace-role { display: none; } }
 
-.workspace-nav { display: grid; gap: 5px; }
-.workspace-nav .outline-button { justify-content: flex-start; padding: 7px 9px; font-size: 11px; }
-.workspace-nav [aria-current] { color: var(--accent); border-color: #2a504d; background: #112626; }
+
 .documents-content { display: grid; align-content: start; gap: 16px; flex: 1; min-height: 0; overflow: auto; padding: clamp(15px, 4vw, 48px); }
 .upload-card { width: min(100%, 630px); padding: clamp(15px, 3vw, 26px); border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
 .upload-heading { display: flex; align-items: center; gap: 12px; overflow-wrap: anywhere; }
@@ -295,4 +295,25 @@ h1, h2, h3, p { margin: 0; }
 .review-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .review-actions .upload-submit { margin: 0; }
 .review-download { display: inline-flex; align-items: center; gap: 6px; justify-self: start; color: var(--accent); font-size: 13px; }
-@media (max-width: 590px) { .workspace-nav { display: flex; flex-wrap: wrap; } }
+
+
+.app-header { grid-column: 1 / -1; display: flex; align-items: center; gap: 20px; min-width: 0; padding: 12px 21px; background: var(--sidebar); border-bottom: 1px solid var(--line); }
+.app-header .brand { padding: 0; }
+.app-header .account-actions { margin-left: auto; flex-wrap: nowrap; min-width: 0; }
+.app-header .account-actions span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-header .account-actions button { white-space: nowrap; }
+.primary-nav { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.primary-nav .outline-button { background: transparent; border-color: transparent; font-weight: 600; }
+.primary-nav .outline-button:hover { border-color: #3c7570; }
+.primary-nav [aria-current] { color: var(--accent); border-color: #2a504d; background: #112626; }
+.primary-nav [aria-current] svg { color: var(--accent); }
+.workspace-empty { display: grid; justify-items: center; align-content: center; gap: 11px; flex: 1; text-align: center; padding: 24px; }
+.workspace-empty h2 { font-size: clamp(25px, 4vw, 42px); letter-spacing: -.04em; }
+.workspace-empty p { max-width: 38ch; color: var(--muted); line-height: 1.5; }
+@media (max-width: 590px) {
+  .app-header { flex-wrap: wrap; gap: 7px 12px; padding: 9px 10px; }
+  .primary-nav { order: 3; flex: 0 0 100%; }
+  .primary-nav .outline-button { font-size: 12px; }
+  .sidebar { justify-content: flex-start; }
+  .sidebar .workspace-select { max-width: min(55vw, 240px); }
+}
