@@ -98,3 +98,15 @@ L’identifiant fourni est déclaratif pour ces essais. L’interface de démons
 Le test ci-dessous utilise une passerelle HTTP simulée et un LLM factice.
 
     python -m pytest -q -k fabric_status
+
+## Proposition de format pour les preuves Merkle
+
+Le format `chainrag-chunks-v1` lie chaque feuille au document, à sa version et à sa position. Pour calculer la feuille, encoder le tableau JSON `[format, doc_id, version_id, chunk_index, text]` en UTF-8, sans espaces de séparation, avec les caractères Unicode non échappés lorsque JSON le permet. Calculer SHA-256 sur l’octet `00` suivi de ce JSON. Le texte est celui du chunk vérifié, sans transformation supplémentaire.
+
+Les indices commencent à zéro et sont consécutifs. Chaque parent est SHA-256 de l’octet `01` suivi des deux empreintes binaires, gauche puis droite. Dupliquer le dernier nœud d’un niveau impair. La racine publiée est SHA-256 de l’octet `02`, du nombre de feuilles encodé en entier non signé sur 8 octets big-endian et de l’empreinte du sommet. Une preuve contient les empreintes hexadécimales des frères, de la feuille vers le sommet. L’indice détermine le côté de chaque frère.
+
+Le [vecteur de référence](tests/test_chunk_merkle.py) fixe les entrées et la racine attendue. La démo utilise Qdrant en mémoire et une racine calculée à partir des données initiales.
+
+    python -m pytest -q -s tests/test_chunk_merkle.py
+
+Ce format est proposé pour validation avec l’équipe. Le manifeste existant suit son format actuel. L’enregistrement de la nouvelle racine dans Fabric et la vérification dans le graphe RAG restent à raccorder.
