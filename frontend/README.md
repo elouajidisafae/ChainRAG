@@ -19,3 +19,7 @@ Open the local URL printed by Vite (port 5173 by default). The development serve
 After sign-in, select a workspace by name in the sidebar. The list and your role come from Fabric. In single-user demo mode, you can enter a workspace ID manually; the default is `WS_IMPORT_DEMO`. For the French document already indexed with demo embeddings, use the same question that worked in Swagger. For a fully English demo using those embeddings, import and approve an English document and ask an English question. The included English suggestions use a leave-policy example.
 
 Build with `npm run build`. The preview server also uses the API proxy. A deployment serving `dist/` needs a same-origin reverse proxy that forwards `/api/*` to the backend and strips the `/api` prefix.
+
+## Upload a document
+
+In signed-in mode, select a workspace where you are a Document Manager, Workspace Manager or System Administrator and open **Documents**. Choose a PDF, DOCX, TXT or Markdown file up to 10 MiB and select **Upload document**. The backend verifies your role and the file returned by IPFS before registering it in Fabric. A successful upload displays the document ID, scan verdict, version and **Pending review** status. The receipt confirms the current upload. The document list and review actions are future screens.

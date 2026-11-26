@@ -5,6 +5,7 @@ import {
   ArrowUp, ArrowUpRight, BookOpen, CircleHelp, FileSearch, FileText, Layers3,
   Link2, LoaderCircle, MessageSquare, Plus, ShieldCheck, X,
 } from 'lucide-react';
+import { Documents } from './Documents';
 import './styles.css';
 
 type Source = {
@@ -121,6 +122,10 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
   const [workspacesLoading, setWorkspacesLoading] = useState(session.history_enabled);
   const [workspaceError, setWorkspaceError] = useState('');
   const activeWorkspace = availableWorkspaces.find((item) => item.workspace_id === workspace);
+  const [view, setView] = useState<'chat' | 'documents'>('chat');
+  const [uploading, setUploading] = useState(false);
+  const canUpload = activeWorkspace && ['Document Manager', 'Workspace Manager', 'System Administrator'].includes(activeWorkspace.role);
+  const showDocuments = view === 'documents' && Boolean(canUpload);
   const [workspaceDraft, setWorkspaceDraft] = useState(defaultWorkspace);
   const [editingWorkspace, setEditingWorkspace] = useState(false);
   const [question, setQuestion] = useState('');
@@ -223,6 +228,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
   }
 
   function openChat(chatId: string | null) {
+    setView('chat');
     setActiveChatId(chatId);
     setSelected(null);
     setQuestion('');
@@ -237,7 +243,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
   }
 
   function chooseWorkspace(value: string) {
-    if (!value || pending) return;
+    if (!value || pending || uploading) return;
     if (value !== workspace) {
       setWorkspace(value);
       if (session.history_enabled) {
@@ -314,7 +320,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
   const sources = sourceTurn?.answer?.sources ?? [];
 
   return (
-    <div className={`shell ${panelOpen ? '' : 'sources-closed'}`}>
+    <div className={`shell ${panelOpen && !showDocuments ? '' : 'sources-closed'}`}>
       <aside className="sidebar">
         <div className="brand"><span className="brand-icon"><Link2 size={21} /></span><span>Chain<span className="accent">RAG</span></span></div>
         <div className="workspace-section">
@@ -322,7 +328,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
           {session.history_enabled ? (
             <>
               <select id="workspace-select" className="workspace-select" value={workspace}
-                disabled={pending || workspacesLoading || availableWorkspaces.length === 0}
+                disabled={pending || uploading || workspacesLoading || availableWorkspaces.length === 0}
                 onChange={(event) => chooseWorkspace(event.target.value)}>
                 {!workspace && <option value="">{workspacesLoading ? 'Loading workspaces…' : 'No workspaces available'}</option>}
                 {availableWorkspaces.map((item) => <option key={item.workspace_id} value={item.workspace_id}>{item.name}</option>)}
@@ -342,12 +348,20 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
             </button>
           )}
         </div>
-        <button className="new-chat" disabled={pending || !workspace} onClick={() => openChat(null)}><Plus size={18} /> New chat</button>
+        {canUpload && (
+          <nav className="workspace-nav" aria-label="Workspace navigation">
+            <button className="outline-button" disabled={pending || uploading} aria-current={!showDocuments ? 'page' : undefined}
+              onClick={() => setView('chat')}><MessageSquare size={16} /> Chat</button>
+            <button className="outline-button" disabled={pending || uploading} aria-current={showDocuments ? 'page' : undefined}
+              onClick={() => setView('documents')}><FileText size={16} /> Documents</button>
+          </nav>
+        )}
+        <button className="new-chat" disabled={pending || uploading || !workspace} onClick={() => openChat(null)}><Plus size={18} /> New chat</button>
         {workspaceChats.length > 0 && (
           <nav className="chat-history" aria-label="Conversations">
             <span className="label">Conversations</span>
             {workspaceChats.map((chat) => (
-              <button type="button" className="history-chat" key={chat.id} disabled={pending}
+              <button type="button" className="history-chat" key={chat.id} disabled={pending || uploading}
                 aria-current={chat.id === activeChatId ? 'true' : undefined}
                 title={chat.title} onClick={() => void restoreChat(chat.id)}>
                 <MessageSquare size={15} /><span>{chat.title}</span>
@@ -356,11 +370,14 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
           </nav>
         )}
         {historyError && <p className="error history-error" role="alert">{historyError}</p>}
-        {session.user_id && <div className="account-actions"><span>{session.user_id}</span><button className="outline-button" disabled={pending} onClick={() => void signOut()}>Sign out</button></div>}
+        {session.user_id && <div className="account-actions"><span>{session.user_id}</span><button className="outline-button" disabled={pending || uploading} onClick={() => void signOut()}>Sign out</button></div>}
         <div className="sidebar-footer"><ShieldCheck size={18} /><span>Sources checked before generation</span></div>
       </aside>
 
-      <main className="main">
+      {showDocuments ? <main className="main">
+        <header className="topbar"><div className="topbar-title"><FileText size={18} /><h1>Documents</h1></div></header>
+        <Documents key={workspace} workspace={workspace} workspaceName={activeWorkspace?.name ?? workspace} onUploading={setUploading} />
+      </main> : <main className="main">
         <header className="topbar">
           <div className="topbar-title"><MessageSquare size={18} /><h1>Document chat</h1></div>
           <button className="outline-button" aria-expanded={panelOpen} aria-controls="sources" onClick={() => setPanelOpen(!panelOpen)}><BookOpen size={16} /> Sources</button>
@@ -415,9 +432,9 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
             }} />
           <button type="submit" aria-label="Send question" className="send" disabled={!workspace || pending || historyLoading || !question.trim()}>{pending ? <LoaderCircle size={20} /> : <ArrowUp size={20} />}</button>
         </form>
-      </main>
+      </main>}
 
-      {panelOpen && <aside id="sources" className="source-panel" aria-label="Sources">
+      {panelOpen && !showDocuments && <aside id="sources" className="source-panel" aria-label="Sources">
         <header className="panel-heading"><div><BookOpen size={17} /><h2>Sources</h2></div><button className="icon-button" aria-label="Close sources" onClick={() => setPanelOpen(false)}><X size={18} /></button></header>
         {sources.length === 0 ? <div className="source-empty">
           <span className="source-icon"><FileText size={23} /></span>
