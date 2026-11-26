@@ -215,3 +215,16 @@ Sign in as `chainrag_admin`, open **Administration**, enter a name and choose an
 Under **Administration → Users**, an administrator can create an ordinary account with an initial password, and disable or re-enable an ordinary account. Account IDs are case-sensitive and must match the identifiers used in Fabric. A new account has no workspace access until assigned a role in Fabric. Disabled accounts cannot sign in and existing sessions are invalidated. Their history and Fabric memberships are preserved, so re-enabling requires a fresh sign-in.
 
 Existing users are marked active by the PostgreSQL migration applied on backend startup. This account administration feature requires no Fabric upgrade. Use the local setup or an HTTPS deployment to handle sign-in credentials.
+
+## Workspace membership
+
+In **Members**, a Workspace Manager can assign an existing active account the **End User** or **Document Manager** role in the selected workspace. Using the form for an existing account updates its role. **Remove access** revokes that membership in Fabric. The application account and its memberships in other workspaces are preserved. Workspace owners, managers and privileged roles cannot be changed through this screen.
+
+Deploy governance contract version 1.3 to add the membership queries and writes. If `workspace_governance` is at sequence 3, use:
+
+```bash
+cd ~/chainrag/fabric/fabric-samples/test-network
+./network.sh deployCC -ccn workspace_governance -ccp ../../../blockchain/chaincodes/workspace_governance -ccl go -c chainrag-channel -ccv 1.3 -ccs 4
+```
+
+Use the current sequence plus one if it differs. Restart the gateway and backend, then refresh the browser. Use **Administration → Users** to create the account before assigning a role.

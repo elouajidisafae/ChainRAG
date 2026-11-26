@@ -162,3 +162,15 @@ def fabric_revoke_active_version(doc_id: str, version: str, user_id: str, reason
 
 def fabric_list_workspaces() -> list[dict]:
     return _query("workspace_governance", "ListWorkspaces", [])
+
+
+def fabric_list_workspace_members(workspace_id: str) -> dict:
+    return _query("workspace_governance", "ListWorkspaceMembers", [workspace_id])
+
+
+def fabric_set_managed_member(workspace_id: str, manager_id: str, user_id: str, role: str) -> dict:
+    return _invoke("workspace_governance", "SetManagedMember", [workspace_id, manager_id, user_id, role])
+
+
+def fabric_remove_managed_member(workspace_id: str, manager_id: str, user_id: str) -> dict:
+    return _invoke("workspace_governance", "RemoveManagedMember", [workspace_id, manager_id, user_id])

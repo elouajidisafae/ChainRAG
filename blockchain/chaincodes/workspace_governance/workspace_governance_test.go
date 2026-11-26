@@ -61,4 +61,24 @@ func TestListUserWorkspaces(t *testing.T) {
 	if empty := string(invoke("ListUserWorkspaces", "outsider")); empty != "[]" {
 		t.Fatalf("expected no workspaces, got %s", empty)
 	}
+
+	invoke("SetManagedMember", "HR", "bob", "reviewer", "Document Manager")
+	for _, args := range [][][]byte{
+		{[]byte("SetManagedMember"), []byte("HR"), []byte("alice"), []byte("reviewer"), []byte("End User")},
+		{[]byte("RemoveManagedMember"), []byte("HR"), []byte("bob"), []byte("bob")},
+	} {
+		tx++
+		if result := stub.MockInvoke(fmt.Sprint(tx), args); result.Status == 200 {
+			t.Fatal("une modification de role non autorisee a reussi")
+		}
+	}
+	invoke("RemoveManagedMember", "HR", "bob", "reviewer")
+	var members WorkspaceMembers
+	if err := json.Unmarshal(invoke("ListWorkspaceMembers", "HR"), &members); err != nil {
+		t.Fatal(err)
+	}
+	if members.OwnerID != "bob" || len(members.Members) != 3 ||
+		members.Members[2].UserID != "reviewer" || members.Members[2].Status != "REVOKED" {
+		t.Fatalf("membres inattendus : %+v", members)
+	}
 }

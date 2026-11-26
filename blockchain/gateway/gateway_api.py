@@ -224,3 +224,38 @@ def list_all_workspaces():
         return fabric_client.fabric_list_workspaces()
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+class ManagedMemberPayload(BaseModel):
+    manager_id: str
+    user_id: str
+    role: str
+
+
+class RemoveManagedMemberPayload(BaseModel):
+    manager_id: str
+    user_id: str
+
+
+@app.get("/fabric/workspaces/{workspace_id}/members")
+def list_workspace_members(workspace_id: str):
+    try:
+        return fabric_client.fabric_list_workspace_members(workspace_id)
+    except Exception as exc:
+        raise HTTPException(502, detail=str(exc)) from exc
+
+
+@app.put("/fabric/workspaces/{workspace_id}/members")
+def set_managed_member(workspace_id: str, req: ManagedMemberPayload):
+    try:
+        return fabric_client.fabric_set_managed_member(workspace_id, req.manager_id, req.user_id, req.role)
+    except Exception as exc:
+        raise HTTPException(400, detail=str(exc)) from exc
+
+
+@app.post("/fabric/workspaces/{workspace_id}/members/revoke")
+def remove_managed_member(workspace_id: str, req: RemoveManagedMemberPayload):
+    try:
+        return fabric_client.fabric_remove_managed_member(workspace_id, req.manager_id, req.user_id)
+    except Exception as exc:
+        raise HTTPException(400, detail=str(exc)) from exc

@@ -3,12 +3,13 @@ import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   ArrowUp, ArrowUpRight, BookOpen, CircleHelp, FileSearch, FileText, Layers3,
-  Link2, LoaderCircle, MessageSquare, Plus, ShieldCheck, X,
+  Link2, LoaderCircle, MessageSquare, Plus, ShieldCheck, Users, X,
 } from 'lucide-react';
 import { AdminUsers } from './AdminUsers';
 import { AdminWorkspaces } from './AdminWorkspaces';
 import { DocumentList } from './DocumentList';
 import { Documents } from './Documents';
+import { WorkspaceMembers } from './WorkspaceMembers';
 import './styles.css';
 
 type Source = {
@@ -35,7 +36,7 @@ type Workspace = { workspace_id: string; name: string; role: string };
 type ConversationSummary = Pick<Conversation, 'id' | 'title'>;
 type SelectedSource = { turnId: string; source: Source };
 
-type WorkspaceView = 'chat' | 'documents' | 'review' | 'admin';
+type WorkspaceView = 'chat' | 'documents' | 'review' | 'members' | 'admin';
 
 const defaultWorkspace = 'WS_IMPORT_DEMO';
 const prompts = [
@@ -134,12 +135,13 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
   const canUpload = activeWorkspace?.role === 'Document Manager';
   const showDocuments = view === 'documents';
   const showReview = view === 'review';
+  const showMembers = view === 'members';
   const showChat = view === 'chat';
   const showAdmin = view === 'admin' && session.is_system_admin;
   const [adminPage, setAdminPage] = useState<'workspaces' | 'users'>('workspaces');
   const documentWorkspaces = availableWorkspaces.filter((item) => ['Document Manager', 'Workspace Manager'].includes(item.role));
   const reviewWorkspaces = availableWorkspaces.filter((item) => item.role === 'Workspace Manager');
-  const viewWorkspaces = showDocuments ? documentWorkspaces : showReview ? reviewWorkspaces
+  const viewWorkspaces = showDocuments ? documentWorkspaces : showReview || showMembers ? reviewWorkspaces
     : availableWorkspaces.filter((item) => ['End User', 'Workspace Manager', 'System Administrator'].includes(item.role));
   const canChooseWorkspace = !session.history_enabled || viewWorkspaces.length > 0;
   const [documentsRevision, setDocumentsRevision] = useState(0);
@@ -359,6 +361,8 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
             aria-current={showDocuments ? 'page' : undefined} onClick={() => openPage('documents')}><FileText size={16} /> Documents</button>}
           {reviewWorkspaces.length > 0 && <button className="outline-button" disabled={pending || uploading}
             aria-current={showReview ? 'page' : undefined} onClick={() => openPage('review')}><ShieldCheck size={16} /> Review</button>}
+          {reviewWorkspaces.length > 0 && <button className="outline-button" disabled={pending || uploading}
+            aria-current={showMembers ? 'page' : undefined} onClick={() => openPage('members')}><Users size={16} /> Members</button>}
           {session.is_system_admin && <button className="outline-button" disabled={pending || uploading}
             aria-current={showAdmin ? 'page' : undefined} onClick={() => openPage('admin')}><ShieldCheck size={16} /> Administration</button>}
         </nav>
@@ -416,7 +420,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
 
       {showAdmin ? (adminPage === 'users' ? <AdminUsers onBusy={setUploading} />
         : <AdminWorkspaces onBusy={setUploading} onCreated={() => setWorkspacesRevision((value) => value + 1)} />) : !workspace ? <main className="main">
-        <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>{showChat ? 'Document chat' : showDocuments ? 'Documents' : 'Review'}</h1></div></header>
+        <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>{showChat ? 'Document chat' : showDocuments ? 'Documents' : showMembers ? 'Members' : 'Review'}</h1></div></header>
         <section className="workspace-empty" aria-live="polite">
           <span className="source-icon"><Layers3 size={23} /></span>
           {workspacesLoading ? <h2>Loading workspaces…</h2> : workspaceError ? <h2>Workspaces unavailable</h2>
@@ -425,7 +429,8 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
               ? 'Your current workspace roles do not allow chat.'
               : 'You have no active workspace memberships.'}</p></>}
         </section>
-      </main> : showReview ? <main className="main">
+      </main> : showMembers ? <WorkspaceMembers key={workspace} workspace={workspace}
+        workspaceName={activeWorkspace?.name ?? workspace} onBusy={setUploading} /> : showReview ? <main className="main">
         <header className="topbar"><div className="topbar-title"><ShieldCheck size={18} /><h1>Review</h1></div></header>
         <div className="documents-content">
           <DocumentList key={workspace} workspace={workspace} review userId={session.user_id} revision={documentsRevision} onBusy={setUploading} />

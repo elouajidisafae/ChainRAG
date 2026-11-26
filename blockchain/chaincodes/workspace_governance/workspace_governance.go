@@ -126,6 +126,89 @@ func (s *SmartContract) CreateWorkspace(ctx contractapi.TransactionContextInterf
 	return ctx.GetStub().PutState(wsKey, wsJSON)
 }
 
+type WorkspaceMembers struct {
+	OwnerID string       `json:"owner_id"`
+	Members []MemberRole `json:"members"`
+}
+
+func (s *SmartContract) ListWorkspaceMembers(ctx contractapi.TransactionContextInterface, workspaceID string) (*WorkspaceMembers, error) {
+	workspace, err := s.GetWorkspace(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	prefix := "MEMBER_" + workspaceID
+	entries, err := ctx.GetStub().GetStateByRange(prefix+"_", prefix+"\x60")
+	if err != nil {
+		return nil, err
+	}
+	defer entries.Close()
+
+	result := &WorkspaceMembers{OwnerID: workspace.OwnerID, Members: make([]MemberRole, 0)}
+	for entries.HasNext() {
+		item, err := entries.Next()
+		if err != nil {
+			return nil, err
+		}
+		var member MemberRole
+		if err := json.Unmarshal(item.Value, &member); err != nil {
+			return nil, err
+		}
+		if member.WorkspaceID == workspaceID && item.Key == prefix+"_"+member.UserID {
+			result.Members = append(result.Members, member)
+		}
+	}
+	return result, nil
+}
+
+func (s *SmartContract) SetManagedMember(ctx contractapi.TransactionContextInterface, workspaceID, managerID, userID, role string) error {
+	if role != "Document Manager" && role != "End User" {
+		return fmt.Errorf("role non attribuable")
+	}
+	if err := s.checkManagedMember(ctx, workspaceID, managerID, userID); err != nil {
+		return err
+	}
+	return s.AddMember(ctx, workspaceID, userID, role)
+}
+
+func (s *SmartContract) RemoveManagedMember(ctx contractapi.TransactionContextInterface, workspaceID, managerID, userID string) error {
+	if err := s.checkManagedMember(ctx, workspaceID, managerID, userID); err != nil {
+		return err
+	}
+	return s.RevokeMember(ctx, workspaceID, userID)
+}
+
+func (s *SmartContract) checkManagedMember(ctx contractapi.TransactionContextInterface, workspaceID, managerID, userID string) error {
+	workspace, err := s.GetWorkspace(ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	manager, err := s.readMember(ctx, workspaceID, managerID)
+	if err != nil {
+		return err
+	}
+	if !workspace.IsActive || manager == nil || manager.Status != "ACTIVE" || manager.Role != "Workspace Manager" {
+		return fmt.Errorf("responsable de workspace actif requis")
+	}
+	if userID == workspace.OwnerID || userID == managerID {
+		return fmt.Errorf("le proprietaire et le responsable connecte ne peuvent pas etre modifies")
+	}
+	key := fmt.Sprintf("MEMBER_%s_%s", workspaceID, userID)
+	data, err := ctx.GetStub().GetState(key)
+	if err != nil {
+		return err
+	}
+	if data != nil {
+		member, err := s.readMember(ctx, workspaceID, userID)
+		if err != nil {
+			return err
+		}
+		if member == nil || (member.Role != "Document Manager" && member.Role != "End User") {
+			return fmt.Errorf("ce membre ne peut pas etre modifie via cette transaction")
+		}
+	}
+	return nil
+}
+
 func (s *SmartContract) AddMember(ctx contractapi.TransactionContextInterface, workspaceID string, userID string, role string) error {
 	validRoles := map[string]bool{
 		"System Administrator": true,

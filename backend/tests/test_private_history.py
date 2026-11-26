@@ -1,3 +1,4 @@
+import json
 import os
 from types import SimpleNamespace
 from uuid import uuid4
@@ -36,6 +37,7 @@ def test_private_history_on_postgresql(monkeypatch):
     doc_status = "APPROVED"
     model_calls = []
     workspaces = []
+    members = [{"workspace_id": "WS_MANAGED", "user_id": alice, "role": "Workspace Manager", "status": "ACTIVE"}]
 
     def answer(question, *, workspace_id, user_id):
         model_calls.append((workspace_id, user_id, question))
@@ -47,14 +49,26 @@ def test_private_history_on_postgresql(monkeypatch):
         if request.url.path == "/fabric/admin/workspaces":
             return httpx.Response(200, json=workspaces)
         if request.url.path == "/fabric/workspaces" and request.method == "POST":
-            import json
-
             workspaces.append({**json.loads(request.content), "is_active": True})
+            return httpx.Response(200, json={"status": "OK"})
+        if request.url.path == "/fabric/workspaces/WS_MANAGED/members":
+            if request.method == "GET":
+                return httpx.Response(200, json={"owner_id": alice, "members": members})
+            payload = json.loads(request.content)
+            assert payload == {"manager_id": alice, "user_id": bob, "role": "Document Manager"}
+            members.append({"workspace_id": "WS_MANAGED", "user_id": bob, "role": payload["role"], "status": "ACTIVE"})
+            return httpx.Response(200, json={"status": "OK"})
+        if request.url.path == "/fabric/workspaces/WS_MANAGED/members/revoke":
+            assert json.loads(request.content) == {"manager_id": alice, "user_id": bob}
+            members[-1]["status"] = "REVOKED"
             return httpx.Response(200, json={"status": "OK"})
         if request.url.path == "/fabric/workspaces":
             user = request.url.params["user_id"]
             if user == alice:
-                return httpx.Response(200, json=[{"workspace_id": "WS_TEST", "name": "Finance", "role": "End User"}])
+                return httpx.Response(200, json=[
+                    {"workspace_id": "WS_TEST", "name": "Finance", "role": "End User"},
+                    {"workspace_id": "WS_MANAGED", "name": "Operations", "role": "Workspace Manager"},
+                ])
             assert user == bob
             return httpx.Response(200, json=[])
         if request.url.path.endswith("/permissions/check"):
@@ -111,7 +125,18 @@ def test_private_history_on_postgresql(monkeypatch):
         assert administrator.patch(f"/admin/users/{new_id}", json={"is_active": True}).json()["is_active"] is True
         assert store.get_user(token) is None
         assert added_user.post("/auth/login", json={"user_id": new_id, "password": password}).status_code == 200
-        assert first.get("/workspaces").json() == [{"workspace_id": "WS_TEST", "name": "Finance", "role": "End User"}]
+        assert [item["workspace_id"] for item in first.get("/workspaces").json()] == ["WS_TEST", "WS_MANAGED"]
+        member_path = "/workspaces/WS_MANAGED/members"
+        assert second.get(member_path).status_code == 403
+        assert second.put(member_path, json={"user_id": bob, "role": "End User"}).status_code == 403
+        assert alice not in first.get(member_path).json()["available_accounts"]
+        assert first.put(member_path, json={"user_id": "unknown", "role": "End User"}).status_code == 422
+        assert first.put(member_path, json={"user_id": bob, "role": "Auditor"}).status_code == 422
+        assert first.put(member_path, json={"user_id": bob, "role": "Document Manager"}).json()["status"] == "ACTIVE"
+        assert first.get(member_path).json()["members"][-1]["role"] == "Document Manager"
+        assert first.post(f"{member_path}/revoke", json={"user_id": alice}).status_code == 403
+        assert first.post(f"{member_path}/revoke", json={"user_id": bob}).json()["status"] == "REVOKED"
+        assert first.get(member_path).json()["members"][-1]["status"] == "REVOKED"
         assert second.get("/workspaces", params={"user_id": alice}).json() == []
         assert first.post(chat_path, headers={"Origin": "https://other.example"}, json={"question": "Blocked write"}).status_code == 403
 

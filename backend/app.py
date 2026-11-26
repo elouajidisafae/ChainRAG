@@ -3,6 +3,7 @@ import os
 from dataclasses import asdict, replace
 from functools import lru_cache
 from threading import Lock
+from typing import Literal
 from urllib.parse import quote, urlsplit
 from uuid import UUID, uuid4
 
@@ -115,6 +116,26 @@ class AdminWorkspaceList(BaseModel):
 class CreateWorkspaceRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     owner_id: str = Field(min_length=1, max_length=128)
+
+
+class WorkspaceMember(BaseModel):
+    user_id: str
+    role: str
+    status: str
+    can_manage: bool
+
+
+class WorkspaceMembersList(BaseModel):
+    members: list[WorkspaceMember]
+    available_accounts: list[str]
+
+
+class MemberAccountRequest(BaseModel):
+    user_id: str = Field(min_length=1, max_length=128)
+
+
+class AssignWorkspaceRoleRequest(MemberAccountRequest):
+    role: Literal["Document Manager", "End User"]
 
 
 class ChatRequest(BaseModel):
@@ -341,6 +362,61 @@ def create_app() -> FastAPI:
                 return fetch_workspaces(gateway, user_id)
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not load workspaces from Fabric.") from exc
+
+    @app.get("/workspaces/{workspace_id}/members", response_model=WorkspaceMembersList)
+    def workspace_members(workspace_id: str, user_id: str = Depends(require_user)):
+        if history is None:
+            raise HTTPException(403, "Workspace management requires an authenticated account.")
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
+                require_document_role(gateway, workspace_id, user_id, "Workspace Manager")
+                endpoint = f"/fabric/workspaces/{quote(workspace_id, safe='')}/members"
+                directory = gateway.get(endpoint).raise_for_status().json()
+            owner = directory["owner_id"]
+            members = [
+                WorkspaceMember(
+                    user_id=entry["user_id"], role=entry["role"], status=entry["status"],
+                    can_manage=entry["user_id"] not in {owner, user_id}
+                    and entry["role"] in {"Document Manager", "End User"},
+                )
+                for entry in directory["members"] if entry["workspace_id"] == workspace_id
+            ]
+            protected = {owner, user_id} | {member.user_id for member in members if not member.can_manage}
+            return WorkspaceMembersList(
+                members=members, available_accounts=[account for account in history.account_ids() if account not in protected],
+            )
+        except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+            raise HTTPException(502, "Could not load workspace members from Fabric.") from exc
+
+    def manage_member(workspace_id: str, manager_id: str, account_id: str, role: str | None):
+        if history is None:
+            raise HTTPException(403, "Workspace management requires an authenticated account.")
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
+                require_document_role(gateway, workspace_id, manager_id, "Workspace Manager")
+                if role is not None and account_id not in history.account_ids():
+                    raise HTTPException(422, "Choose an active application account.")
+                if account_id == manager_id:
+                    raise HTTPException(403, "You cannot change your own workspace membership.")
+                base = f"/fabric/workspaces/{quote(workspace_id, safe='')}/members"
+                payload = {"manager_id": manager_id, "user_id": account_id}
+                if role is None:
+                    result = gateway.post(f"{base}/revoke", json=payload).raise_for_status().json()
+                else:
+                    result = gateway.put(base, json={**payload, "role": role}).raise_for_status().json()
+            if not isinstance(result, dict) or result.get("status") != "OK":
+                raise HTTPException(502, "Fabric did not confirm the membership change.")
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Could not change this workspace membership in Fabric.") from exc
+        return {"status": "REVOKED" if role is None else "ACTIVE"}
+
+    @app.put("/workspaces/{workspace_id}/members")
+    def set_workspace_member(workspace_id: str, request: AssignWorkspaceRoleRequest, user_id: str = Depends(require_user)):
+        return manage_member(workspace_id, user_id, request.user_id, request.role)
+
+    @app.post("/workspaces/{workspace_id}/members/revoke")
+    def revoke_workspace_member(workspace_id: str, request: MemberAccountRequest, user_id: str = Depends(require_user)):
+        return manage_member(workspace_id, user_id, request.user_id, None)
 
     @app.get("/workspaces/{workspace_id}/conversations")
     def list_conversations(workspace_id: str, user_id: str = Depends(require_user)):
