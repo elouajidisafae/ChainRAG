@@ -35,7 +35,42 @@ export function DocumentAudit({ workspace, onBusy }: { workspace: string; onBusy
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [envelope, setEnvelope] = useState<AuditEnvelope | null>(null);
+  const [anchor, setAnchor] = useState<{ attestation_sha256: string; tx_id: string } | null>(null);
+  const [anchorError, setAnchorError] = useState('');
   const result = envelope?.attestation;
+
+  function downloadReceipt() {
+    if (!envelope || !anchor) return;
+    const file = new Blob([JSON.stringify({ ...envelope, anchor }, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `audit-${anchor.attestation_sha256}.json`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function anchorAttestation() {
+    if (!envelope || pending) return;
+    setPending(true);
+    onBusy(true);
+    setAnchorError('');
+    try {
+      const { doc_id, version } = envelope.attestation;
+      const base = `/api/workspaces/${encodeURIComponent(workspace)}/audit/documents`;
+      const response = await fetch(`${base}/${encodeURIComponent(doc_id)}/versions/${version}/anchor`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(envelope),
+      });
+      if (response.status === 422) throw new Error('Run a fresh audit before anchoring the attestation.');
+      if (!response.ok) throw new Error('Fabric did not confirm the audit anchor.');
+      setAnchor(await response.json());
+    } catch (failure) {
+      setAnchorError(failure instanceof Error ? failure.message : 'Unable to anchor the attestation.');
+    } finally {
+      setPending(false);
+      onBusy(false);
+    }
+  }
 
   async function audit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -45,6 +80,8 @@ export function DocumentAudit({ workspace, onBusy }: { workspace: string; onBusy
     onBusy(true);
     setError('');
     setEnvelope(null);
+    setAnchor(null);
+    setAnchorError('');
     try {
       const base = `/api/workspaces/${encodeURIComponent(workspace)}/audit/documents`;
       const response = await fetch(`${base}/${encodeURIComponent(docId.trim())}/versions/${encodeURIComponent(version)}`, {
@@ -89,6 +126,14 @@ export function DocumentAudit({ workspace, onBusy }: { workspace: string; onBusy
           <div><dt>Fabric record fingerprint</dt><dd><code>{result.fabric_state_sha256}</code></dd></div>
           <div><dt>Signature</dt><dd>Ed25519 signature verified by the backend</dd></div>
         </dl>
+        {anchor ? <>
+        <dl className="version-evidence" aria-label="Fabric audit receipt">
+          <div><dt>Attestation SHA-256</dt><dd><code>{anchor.attestation_sha256}</code></dd></div>
+          <div><dt>Fabric transaction ID</dt><dd><code>{anchor.tx_id}</code></dd></div>
+        </dl>
+        <button className="outline-button" onClick={downloadReceipt}>Download audit receipt</button>
+        </> : <button className="upload-submit" disabled={pending} onClick={anchorAttestation}>Anchor in Fabric</button>}
+        {anchorError && <p className="error" role="alert">{anchorError}</p>}
         <details className="audit-proof"><summary>Signed JSON</summary><pre>{JSON.stringify(envelope, null, 2)}</pre></details>
       </section>}
     </div>

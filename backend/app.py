@@ -170,6 +170,11 @@ class ChatResponse(BaseModel):
     conversation_id: UUID | None = None
 
 
+class AuditAnchorRequest(BaseModel):
+    attestation: dict
+    signature: str = Field(min_length=88, max_length=88)
+
+
 class RevocationRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
     expected_version: str | None = Field(default=None, min_length=1, max_length=32)
@@ -419,6 +424,39 @@ def create_app() -> FastAPI:
             return {"attestation": envelope["attestation"], "signature": envelope["signature"]}
         except (httpx.HTTPError, ImportError, TypeError, ValueError, OSError) as exc:
             raise HTTPException(502, "The version could not be verified against Fabric.") from exc
+
+    @app.post("/workspaces/{workspace_id}/audit/documents/{doc_id}/versions/{version}/anchor")
+    def anchor_document_audit(
+        workspace_id: str, doc_id: str, version: int, request: AuditAnchorRequest,
+        user_id: str = Depends(require_user),
+    ):
+        if history is None:
+            raise HTTPException(403, "Audit requires an authenticated account.")
+        path_scope = {"workspace_id": workspace_id, "doc_id": doc_id, "version": version}
+        public_key = os.environ.get("CHAINRAG_AUDIT_PUBLIC_KEY", "")
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
+                require_document_role(gateway, workspace_id, user_id, "Auditor")
+                if not public_key:
+                    raise HTTPException(503, "The integrity verifier is not configured.")
+                envelope = request.model_dump()
+                key = load_verifier_key(public_key)
+                try:
+                    verify_attestation(envelope, {**path_scope, "auditor_id": user_id}, key)
+                except ValueError as exc:
+                    raise HTTPException(422, "Use a fresh signed attestation for this version.") from exc
+                digest = sha256_hex(canonical_bytes(envelope))
+                receipt = gateway.post("/fabric/audit/anchors", json={
+                    **path_scope, "auditor_id": user_id, "attestation_sha256": digest,
+                }).raise_for_status().json()
+            if (
+                not isinstance(receipt, dict) or receipt.get("attestation_sha256") != digest
+                or not isinstance(receipt.get("tx_id"), str) or not receipt["tx_id"]
+            ):
+                raise ValueError("Invalid Fabric audit receipt.")
+            return {"attestation_sha256": digest, "tx_id": receipt["tx_id"]}
+        except (httpx.HTTPError, ImportError, TypeError, ValueError, OSError) as exc:
+            raise HTTPException(502, "Fabric did not confirm the audit anchor.") from exc
 
     @app.get("/workspaces/{workspace_id}/members", response_model=WorkspaceMembersList)
     def workspace_members(workspace_id: str, user_id: str = Depends(require_user)):

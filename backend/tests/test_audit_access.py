@@ -37,6 +37,7 @@ def test_audit_requires_exact_fabric_role_and_consumes_nonce(monkeypatch, tmp_pa
     store.set_password(manager, password)
     record = {"workspace_id": "WS_TEST", "doc_id": "DOC_TEST", "version": "1"}
     verifier_calls = []
+    anchor_calls = []
     real_client = httpx.Client
 
     def upstream(request):
@@ -46,6 +47,9 @@ def test_audit_requires_exact_fabric_role_and_consumes_nonce(monkeypatch, tmp_pa
             return httpx.Response(200, json=[{"workspace_id": "WS_TEST", "name": "Audit", "role": role}])
         if path in {"/fabric/documents/DOC_TEST", "/fabric/documents/DOC_TEST/versions/1"}:
             return httpx.Response(200, json=record)
+        if path == "/fabric/audit/anchors":
+            anchor_calls.append(json.loads(request.content))
+            return httpx.Response(200, json={**anchor_calls[-1], "tx_id": "fabric-tx-1"})
         assert path == "/verify" and request.headers["Authorization"] == "Bearer " + "x" * 40
         fields = json.loads(request.content)
         assert fields.pop("filename") == "policy.txt"
@@ -73,3 +77,18 @@ def test_audit_requires_exact_fabric_role_and_consumes_nonce(monkeypatch, tmp_pa
         assert result.status_code == 200 and result.json()["attestation"]["auditor_id"] == auditor
         assert first.post(path, json=challenge).status_code == 409
         assert len(verifier_calls) == 1
+
+        anchor_path = path + "/anchor"
+        envelope = result.json()
+        assert second.post(anchor_path, json=envelope).status_code == 403
+        assert first.post(anchor_path.replace("/versions/1", "/versions/2"), json=envelope).status_code == 422
+        assert first.post(anchor_path, json={
+            **envelope, "attestation": {**envelope["attestation"], "result": "NON_COMPLIANT"},
+        }).status_code == 422
+        assert not anchor_calls
+        digest = sha256_hex(canonical_bytes(envelope))
+        assert first.post(anchor_path, json=envelope).json() == {"attestation_sha256": digest, "tx_id": "fabric-tx-1"}
+        assert anchor_calls == [{
+            "attestation_sha256": digest, "workspace_id": "WS_TEST",
+            "doc_id": "DOC_TEST", "version": 1, "auditor_id": auditor,
+        }]

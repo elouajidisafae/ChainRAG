@@ -174,3 +174,8 @@ def fabric_set_managed_member(workspace_id: str, manager_id: str, user_id: str, 
 
 def fabric_remove_managed_member(workspace_id: str, manager_id: str, user_id: str) -> dict:
     return _invoke("workspace_governance", "RemoveManagedMember", [workspace_id, manager_id, user_id])
+
+
+def fabric_anchor_attestation(digest: str, workspace_id: str, doc_id: str, version: int, auditor_id: str) -> dict:
+    _invoke("audit_registry", "AnchorAttestation", [digest, workspace_id, doc_id, version, auditor_id])
+    return _query("audit_registry", "GetAnchor", [digest])

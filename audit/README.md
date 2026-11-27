@@ -61,4 +61,22 @@ python -m audit.org2.request_attestation audit_demo WS_IMPORT_DEMO DOC_ID 1 \
 
 Le verdict porte sur une version précise et son intégrité au moment du contrôle. Le statut Fabric est signé séparément et peut, par exemple, être `PENDING` ou `REVOKED` pour un fichier intègre. Quand le format Merkle est absent ou que l’extraction échoue, le verdict peut être `NOT_VERIFIED`.
 
-La démonstration locale utilise les identités de développement des pairs. Pour isoler les données des auditeurs en déploiement, placer les accès au pair, à IPFS et à la clé privée du vérificateur dans un environnement contrôlé, utiliser TLS et fournir la clé publique via un canal de confiance. L’attestation porte sur le fichier IPFS et les chunks recalculés à partir de ce fichier. La vérification directe de Qdrant et l’ancrage de rapports dans `audit_registry` relèvent de phases suivantes.
+La démonstration locale utilise les identités de développement des pairs. Pour isoler les données des auditeurs en déploiement, placer les accès au pair, à IPFS et à la clé privée du vérificateur dans un environnement contrôlé, utiliser TLS et fournir la clé publique via un canal de confiance. L’attestation porte sur le fichier IPFS et les chunks recalculés à partir de ce fichier. La vérification directe de Qdrant reste à ajouter.
+
+## Ancrer l’attestation dans Fabric
+
+Sur un réseau ChainRAG déjà en marche, déployer uniquement le nouveau chaincode depuis la racine du dépôt. Cette commande utilise le canal et les organisations existants.
+
+```bash
+(
+  cd fabric/fabric-samples/test-network &&
+  ./network.sh deployCC -ccn audit_registry \
+    -ccp ../../../blockchain/chaincodes/audit_registry -ccl go -c chainrag-channel
+)
+```
+
+Une installation neuve avec `bash up.sh` déploie ce chaincode automatiquement. Après mise à jour du dépôt, redémarrer la passerelle sur `8001` et le backend sur `8002` avec les réglages ci-dessus, puis actualiser le frontend.
+
+Dans **Audit**, lancer un contrôle, puis cliquer sur **Anchor in Fabric** dans les trois minutes suivant l’émission de l’attestation. Après confirmation, l’interface affiche **Attestation SHA-256** et **Fabric transaction ID**. Cliquer sur **Download audit receipt** pour conserver l’attestation, sa signature et le reçu ensemble.
+
+Le chaincode conserve l’empreinte du JSON canonique formé par les champs `attestation` et `signature`, ainsi que le workspace, le document, la version, l’ID applicatif de l’auditeur et l’ID de transaction. Un nouvel envoi de la même attestation conserve la référence de la première inscription. La transaction utilise l’identité Fabric Org1 de la passerelle. L’API authentifie le compte, contrôle son rôle et vérifie la signature. Le chaincode vérifie l’organisation soumettrice, la délégation et le périmètre documentaire. La fiabilité de l’ancrage dépend de la passerelle interne et des accès Fabric Org1, qui doivent être réservés aux services autorisés.

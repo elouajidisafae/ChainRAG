@@ -259,3 +259,21 @@ def remove_managed_member(workspace_id: str, req: RemoveManagedMemberPayload):
         return fabric_client.fabric_remove_managed_member(workspace_id, req.manager_id, req.user_id)
     except Exception as exc:
         raise HTTPException(400, detail=str(exc)) from exc
+
+
+class AuditAnchorPayload(BaseModel):
+    attestation_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    workspace_id: str = Field(min_length=1, max_length=128)
+    doc_id: str = Field(min_length=1, max_length=128)
+    version: int = Field(gt=0, lt=2**53)
+    auditor_id: str = Field(min_length=1, max_length=128)
+
+
+@app.post("/fabric/audit/anchors")
+def anchor_attestation(req: AuditAnchorPayload):
+    try:
+        return fabric_client.fabric_anchor_attestation(
+            req.attestation_sha256, req.workspace_id, req.doc_id, req.version, req.auditor_id,
+        )
+    except Exception as exc:
+        raise HTTPException(502, "Fabric did not confirm the audit anchor.") from exc
