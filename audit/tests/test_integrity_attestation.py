@@ -51,6 +51,12 @@ def test_verifier_signs_scoped_integrity_without_returning_content(monkeypatch, 
         with pytest.raises(ValueError):
             verify_attestation(envelope, scope, key.public_key())
 
+        index = {"status": "MISMATCH", "observed_chunks": 1, "invalid_chunks": 1}
+        result = api.post("/verify", json={**request, "qdrant": index}, headers=headers)
+        payload = verify_attestation(result.json(), scope, key.public_key())
+        assert payload["qdrant"] == {"observed_by": "backend", **index}
+        assert payload["result"] == "NON_COMPLIANT" and payload["merkle_matches"] is True
+
         monkeypatch.setattr(verifier_service, "read_ipfs", lambda cid: b"Changed content")
         result = api.post("/verify", json=request, headers=headers)
         payload = verify_attestation(result.json(), scope, key.public_key())

@@ -61,7 +61,18 @@ python -m audit.org2.request_attestation audit_demo WS_IMPORT_DEMO DOC_ID 1 \
 
 Le verdict porte sur une version précise et son intégrité au moment du contrôle. Le statut Fabric est signé séparément et peut, par exemple, être `PENDING` ou `REVOKED` pour un fichier intègre. Quand le format Merkle est absent ou que l’extraction échoue, le verdict peut être `NOT_VERIFIED`.
 
-La démonstration locale utilise les identités de développement des pairs. Pour isoler les données des auditeurs en déploiement, placer les accès au pair, à IPFS et à la clé privée du vérificateur dans un environnement contrôlé, utiliser TLS et fournir la clé publique via un canal de confiance. L’attestation porte sur le fichier IPFS et les chunks recalculés à partir de ce fichier. La vérification directe de Qdrant reste à ajouter.
+La démonstration locale utilise les identités de développement des pairs. Pour isoler les données des auditeurs en déploiement, placer les accès au pair, à IPFS et à la clé privée du vérificateur dans un environnement contrôlé, utiliser TLS et fournir la clé publique via un canal de confiance. L’attestation porte sur le fichier IPFS et les chunks recalculés à partir de ce fichier. Le backend inspecte aussi les chunks effectivement stockés dans la collection Qdrant utilisée par le RAG. Il parcourt les points du workspace, du document et de la version demandés, vérifie le texte et sa preuve Merkle et compare les effectifs au registre. Le vérificateur signe ce résumé avec ses propres contrôles IPFS et Fabric. Le champ `observed_by: backend` identifie l’origine du contrôle Qdrant. Le texte des chunks et leurs vecteurs restent internes.
+
+Une version approuvée dont l’index est vide, incomplet ou altéré est **Non-compliant**. Pour une version qui n’est plus active ou attend une validation, une absence totale de chunks est signalée séparément. Un index inaccessible est **Not verified** si les autres contrôles sont concluants. Le contrôle n’évalue pas les valeurs des vecteurs ni le classement de la recherche.
+
+Après mise à jour, redémarrer le backend sur `8002` et le vérificateur sur `8003`. Pour retrouver les chunks déjà indexés, relancer le backend avec les mêmes réglages Qdrant que lors de l’approbation. Par exemple, si tu as utilisé les réglages de la démonstration :
+
+```bash
+export QDRANT_PATH=rag/storage/approval-demo
+export QDRANT_COLLECTION=approval_demo
+```
+
+Dans **Audit**, lancer un nouvel audit sur une version approuvée. Le champ **Qdrant chunk integrity** doit indiquer **Indexed chunks match the registry** pour une version entièrement indexée et intacte. Les anciennes attestations restent vérifiables et un nouvel audit inclut le champ Qdrant dans le JSON signé.
 
 ## Ancrer l’attestation dans Fabric
 

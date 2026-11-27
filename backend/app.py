@@ -2,6 +2,7 @@
 import os
 from dataclasses import asdict, replace
 from functools import lru_cache
+from pathlib import Path
 from threading import Lock
 from typing import Literal
 from urllib.parse import quote, urlsplit
@@ -12,7 +13,8 @@ from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, Up
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, SecretStr, TypeAdapter
 
-from audit.signed_integrity import AuditChallenge, VerificationRequest, canonical_bytes, load_verifier_key, verify_attestation
+from audit.qdrant_integrity import inspect_index, manifest_count
+from audit.signed_integrity import AuditChallenge, IndexObservation, VerificationRequest, canonical_bytes, load_verifier_key, verify_attestation
 from backend.maintenance import ServiceCheck, collect_service_checks
 
 from chainrag_rag.adapters.fabric_status import FabricDocumentStatus
@@ -389,6 +391,29 @@ def create_app() -> FastAPI:
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not load workspaces from Fabric.") from exc
 
+    def audit_index(record: dict) -> IndexObservation:
+        if manifest_count(record) is None:
+            return IndexObservation(status="NO_MANIFEST")
+        from qdrant_client import QdrantClient
+
+        with approval_lock:
+            try:
+                if rag_services.cache_info().currsize:
+                    return inspect_index(rag_services().store.client, settings.qdrant_collection, record)
+                if not settings.qdrant_url and (not settings.qdrant_path or not Path(settings.qdrant_path).exists()):
+                    return IndexObservation(status="NOT_INDEXED", observed_chunks=0, invalid_chunks=0)
+                client = (
+                    QdrantClient(url=settings.qdrant_url, api_key=settings.qdrant_api_key, timeout=15)
+                    if settings.qdrant_url else QdrantClient(path=settings.qdrant_path)
+                )
+                try:
+                    return inspect_index(client, settings.qdrant_collection, record)
+                finally:
+                    client.close()
+            except Exception:
+                # The index may be temporarily locked by another process or unreachable.
+                return IndexObservation(status="UNAVAILABLE")
+
     @app.post("/workspaces/{workspace_id}/audit/documents/{doc_id}/versions/{version}")
     def audit_document_version(
         workspace_id: str, doc_id: str, version: int, request: AuditChallenge, user_id: str = Depends(require_user),
@@ -415,11 +440,16 @@ def create_app() -> FastAPI:
             key = load_verifier_key(public_key)
             if not history.claim_audit_nonce(user_id, request.nonce):
                 raise HTTPException(409, "This audit challenge has already been used.")
+            observation = audit_index(record)
+            verification.qdrant = observation
             with httpx.Client(base_url=verifier_url, timeout=75) as verifier:
                 envelope = verifier.post("/verify", json=verification.model_dump(), headers={
                     "Authorization": f"Bearer {token}",
                 }).raise_for_status().json()
-            scope = {**verification.binding(), "fabric_state_sha256": sha256_hex(canonical_bytes(record))}
+            scope = {
+                **verification.binding(), "fabric_state_sha256": sha256_hex(canonical_bytes(record)),
+                "qdrant": {"observed_by": "backend", **observation.model_dump()},
+            }
             verify_attestation(envelope, scope, key)
             return {"attestation": envelope["attestation"], "signature": envelope["signature"]}
         except (httpx.HTTPError, ImportError, TypeError, ValueError, OSError) as exc:

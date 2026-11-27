@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -20,6 +20,12 @@ class AuditChallenge(BaseModel):
     filename: str | None = Field(default=None, max_length=255)
 
 
+class IndexObservation(BaseModel):
+    status: Literal["MATCH", "MISMATCH", "NOT_INDEXED", "UNAVAILABLE", "NO_MANIFEST"]
+    observed_chunks: int | None = Field(default=None, ge=0)
+    invalid_chunks: int | None = Field(default=None, ge=0)
+
+
 class VerificationRequest(BaseModel):
     workspace_id: str = Field(min_length=1, max_length=128)
     doc_id: str = Field(min_length=1, max_length=128)
@@ -28,8 +34,10 @@ class VerificationRequest(BaseModel):
     nonce: str = Field(pattern=r"^[0-9a-f]{64}$")
     filename: str = Field(min_length=1, max_length=255)
 
+    qdrant: IndexObservation | None = None
+
     def binding(self) -> dict:
-        return self.model_dump(exclude={"filename"})
+        return self.model_dump(exclude={"filename", "qdrant"})
 
 
 def canonical_bytes(value: dict) -> bytes:

@@ -16,9 +16,22 @@ type Attestation = {
   computed_chunk_count: number | null;
   file_matches: boolean;
   merkle_matches: boolean | null;
+  qdrant?: {
+    status: 'MATCH' | 'MISMATCH' | 'NOT_INDEXED' | 'UNAVAILABLE' | 'NO_MANIFEST';
+    observed_chunks: number | null;
+    invalid_chunks: number | null;
+  };
 };
 
 type AuditEnvelope = { attestation: Attestation; signature: string };
+
+const indexLabels = {
+  MATCH: 'Indexed chunks match the registry',
+  MISMATCH: 'Indexed chunks differ from the registry',
+  NOT_INDEXED: 'No chunks found for this version',
+  UNAVAILABLE: 'Index unavailable',
+  NO_MANIFEST: 'No Merkle manifest available',
+};
 
 function auditError(status: number) {
   if (status === 403) return 'This workspace requires an Auditor role.';
@@ -123,6 +136,12 @@ export function DocumentAudit({ workspace, onBusy }: { workspace: string; onBusy
           <div><dt>Registry status</dt><dd>{result.document_status}</dd></div>
           <div><dt>File SHA-256</dt><dd>{result.file_matches ? 'Matches the registry' : 'Does not match the registry'}</dd></div>
           <div><dt>Merkle root</dt><dd>{result.merkle_matches === null ? 'Not checked' : result.merkle_matches ? 'Matches the registry' : 'Does not match the registry'}</dd></div>
+          {result.qdrant && <>
+            <div><dt>Qdrant chunk integrity</dt><dd>{indexLabels[result.qdrant.status]}</dd></div>
+            {result.qdrant.observed_chunks !== null && <div><dt>Qdrant counts</dt><dd>
+              {result.qdrant.observed_chunks} observed · {result.qdrant.invalid_chunks} invalid
+            </dd></div>}
+          </>}
           <div><dt>Fabric record fingerprint</dt><dd><code>{result.fabric_state_sha256}</code></dd></div>
           <div><dt>Signature</dt><dd>Ed25519 signature verified by the backend</dd></div>
         </dl>

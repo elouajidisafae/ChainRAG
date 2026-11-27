@@ -58,8 +58,16 @@ def inspect_version(request: VerificationRequest, preparer: DocumentPreparer) ->
         recomputed_root == record["merkle_root"] and count == record["chunk_count"]
     )
     result = "NON_COMPLIANT" if not file_ok or merkle_ok is False else "COMPLIANT" if merkle_ok else "NOT_VERIFIED"
+    evidence = {}
+    if request.qdrant is not None:
+        evidence["qdrant"] = {"observed_by": "backend", **request.qdrant.model_dump()}
+        index_status = request.qdrant.status
+        if index_status == "MISMATCH" or (record["status"] == "APPROVED" and index_status == "NOT_INDEXED"):
+            result = "NON_COMPLIANT"
+        elif result == "COMPLIANT" and index_status in {"UNAVAILABLE", "NO_MANIFEST"}:
+            result = "NOT_VERIFIED"
     return {
-        "format": FORMAT, **request.binding(),
+        **evidence, "format": FORMAT, **request.binding(),
         "issued_at": datetime.now(timezone.utc).isoformat(),
         "fabric_state_sha256": sha256_hex(canonical_bytes(record)),
         "document_status": record["status"],

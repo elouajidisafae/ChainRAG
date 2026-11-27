@@ -53,9 +53,12 @@ def test_audit_requires_exact_fabric_role_and_consumes_nonce(monkeypatch, tmp_pa
         assert path == "/verify" and request.headers["Authorization"] == "Bearer " + "x" * 40
         fields = json.loads(request.content)
         assert fields.pop("filename") == "policy.txt"
+        observation = fields.pop("qdrant")
+        assert observation["status"] == "NO_MANIFEST"
         verifier_calls.append(fields)
         payload = {
             **fields, "format": FORMAT, "result": "COMPLIANT",
+            "qdrant": {"observed_by": "backend", **observation},
             "fabric_state_sha256": sha256_hex(canonical_bytes(record)),
             "issued_at": datetime.now(timezone.utc).isoformat(),
         }
