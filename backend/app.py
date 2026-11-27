@@ -1,5 +1,6 @@
 """API locale d’import documentaire pour ChainRAG."""
 import os
+from datetime import datetime, timezone
 from dataclasses import asdict, replace
 from functools import lru_cache
 from pathlib import Path
@@ -170,6 +171,7 @@ class ChatResponse(BaseModel):
     answer: str
     sources: list[ChatSource]
     conversation_id: UUID | None = None
+    query_id: UUID | None = None
 
 
 class AuditAnchorRequest(BaseModel):
@@ -620,6 +622,7 @@ def create_app() -> FastAPI:
                     "status": "SOURCE_UNAVAILABLE",
                     "answer": "This answer is no longer available because its source access has changed.",
                     "sources": [],
+                    "query_id": answer.get("query_id"),
                 }
         return conversation
 
@@ -909,6 +912,20 @@ def create_app() -> FastAPI:
             raise HTTPException(502, "Could not record the rejection in Fabric.") from exc
         return {"doc_id": doc_id, "version": version, "status": "REJECTED"}
 
+    @app.get("/workspaces/{workspace_id}/audit/queries/{query_id}")
+    def get_query_audit(workspace_id: str, query_id: UUID, user_id: str = Depends(require_user)):
+        if history is None:
+            raise HTTPException(403, "Audit requires an authenticated account.")
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
+                require_document_role(gateway, workspace_id, user_id, "Auditor")
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Could not verify the Auditor role in Fabric.") from exc
+        evidence = history.get_query_audit(workspace_id, query_id)
+        if evidence is None:
+            raise HTTPException(404, "No audit record was found for this query.")
+        return evidence
+
     @app.post("/workspaces/{workspace_id}/chat", response_model=ChatResponse)
     def chat(workspace_id: str, request: ChatRequest, user_id: str = Depends(require_user)) -> ChatResponse:
         if not request.question.strip():
@@ -924,23 +941,48 @@ def create_app() -> FastAPI:
             answer = services.rag.ask(request.question, workspace_id=workspace_id, user_id=user_id)
         except (httpx.HTTPError, EmbeddingError, VectorStoreError, ValueError) as exc:
             raise HTTPException(502, "La recherche ou le contrôle d’accès a échoué.") from exc
+        evidence = None
+        query_id = None
+        if history is not None:
+            query_id = uuid4()
+            evidence = {
+                "format": "chainrag-query-audit-v1", "query_id": str(query_id),
+                "workspace_id": workspace_id, "user_id": user_id,
+                "recorded_at": datetime.now(timezone.utc).isoformat(), "status": answer.status.value,
+                "response_sha256": sha256_hex(answer.answer.encode("utf-8")) if answer.status != AnswerStatus.ERROR else None,
+                **(answer.generation_evidence or {
+                    "permission_allowed": None, "context_sha256": None, "chunks_sent_to_llm": [],
+                }),
+                "cited_sources": [
+                    {"label": item.label, "doc_id": item.doc_id, "version": item.version, "chunk_id": item.chunk_id}
+                    for item in answer.sources
+                ],
+            }
         if answer.status == AnswerStatus.ERROR:
+            if evidence is not None:
+                history.save_query_audit(workspace_id, evidence)
             raise HTTPException(502, answer.error or "La génération a échoué.")
         result = ChatResponse(
-            status=answer.status, answer=answer.answer,
+            status=answer.status, answer=answer.answer, query_id=query_id,
             sources=[ChatSource(**asdict(source)) for source in answer.sources],
         )
 
         if history is not None:
-            check_chat_access(workspace_id, user_id)
+            try:
+                check_chat_access(workspace_id, user_id)
+            except HTTPException:
+                history.save_query_audit(workspace_id, evidence)
+                raise
             result.conversation_id = history.append(
                 user_id, workspace_id, request.conversation_id, request.question.strip(),
                 {
                     **result.model_dump(mode="json", exclude={"conversation_id"}),
                     "context_documents": answer.context_documents,
                 },
+                audit_evidence=evidence,
             )
             if result.conversation_id is None:
+                history.save_query_audit(workspace_id, evidence)
                 raise HTTPException(404, "Conversation not found.")
         return result
 

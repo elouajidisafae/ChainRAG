@@ -33,6 +33,11 @@ CREATE TABLE IF NOT EXISTS audit_challenges (
     nonce text NOT NULL,
     PRIMARY KEY (auditor_id, nonce)
 );
+CREATE TABLE IF NOT EXISTS rag_query_audit (
+    query_id uuid PRIMARY KEY,
+    workspace_id text NOT NULL,
+    evidence jsonb NOT NULL
+);
 CREATE TABLE IF NOT EXISTS conversations (
     id uuid PRIMARY KEY,
     owner_user_id text NOT NULL REFERENCES chat_users(user_id),
@@ -205,7 +210,25 @@ class HistoryStore:
                 GROUP BY c.id, c.title
             """, (user_id, workspace_id, conversation_id)).fetchone()
 
-    def append(self, user_id: str, workspace_id: str, conversation_id: UUID | None, question: str, response: dict) -> UUID | None:
+    @staticmethod
+    def _insert_query_audit(db, workspace_id: str, evidence: dict):
+        db.execute("""
+            INSERT INTO rag_query_audit (query_id, workspace_id, evidence) VALUES (%s, %s, %s)
+        """, (evidence["query_id"], workspace_id, Jsonb(evidence)))
+
+    def save_query_audit(self, workspace_id: str, evidence: dict):
+        with self.connect() as db:
+            self._insert_query_audit(db, workspace_id, evidence)
+
+    def get_query_audit(self, workspace_id: str, query_id: UUID) -> dict | None:
+        with self.connect() as db:
+            row = db.execute("""
+                SELECT evidence FROM rag_query_audit WHERE workspace_id = %s AND query_id = %s
+            """, (workspace_id, query_id)).fetchone()
+        return row["evidence"] if row else None
+
+    def append(self, user_id: str, workspace_id: str, conversation_id: UUID | None, question: str, response: dict,
+               *, audit_evidence: dict | None = None) -> UUID | None:
         with self.connect() as db:
             if conversation_id is None:
                 conversation_id = uuid4()
@@ -221,4 +244,6 @@ class HistoryStore:
             db.execute("""
                 INSERT INTO conversation_turns (conversation_id, question, response) VALUES (%s, %s, %s)
             """, (conversation_id, question, Jsonb(response)))
+            if audit_evidence is not None:
+                self._insert_query_audit(db, workspace_id, audit_evidence)
             return conversation_id

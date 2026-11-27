@@ -27,6 +27,7 @@ type Source = {
 type Answer = {
   status: 'ANSWERED' | 'NO_CONTEXT' | 'UNSUPPORTED' | 'SOURCE_UNAVAILABLE';
   conversation_id?: string | null;
+  query_id?: string | null;
   answer: string;
   sources: Source[];
 };
@@ -489,6 +490,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
                         })}
                       </p> : turn.error ? <p className="error" role="alert">{turn.error}</p>
                         : <p className="waiting"><LoaderCircle size={17} /> Generating an answer…</p>}
+                      {turn.answer?.query_id && <p className="source-meta">Query ID <code>{turn.answer.query_id}</code></p>}
                     </div>
                   </div>
                 </article>

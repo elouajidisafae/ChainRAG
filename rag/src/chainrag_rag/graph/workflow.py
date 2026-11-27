@@ -14,6 +14,8 @@ Nouveautés par rapport à la v1 :
 from __future__ import annotations
 
 import time
+import hashlib
+import json
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional, TypedDict
@@ -89,6 +91,7 @@ class RagAnswer:
     groundedness: Optional[float] = None
     search_query: Optional[str] = None
     context_documents: list[tuple[str, int]] = field(default_factory=list)
+    generation_evidence: dict | None = None
 
 
 class RagState(TypedDict, total=False):
@@ -103,6 +106,8 @@ class RagState(TypedDict, total=False):
     hits: list[RetrievedChunk]
     kinds: dict
     context: str
+    manifests: dict[str, dict]
+    generation_evidence: dict
     used: list[RetrievedChunk]       # chunks placés dans le contexte (S1..Sn)
     prompt: str
     raw_answer: str
@@ -221,6 +226,7 @@ class RagGraph:
             self._expand(ordered, kinds, hits, st.get("workspace_id"))
         except VectorStoreError:
             pass                                    # l'élargissement est un plus, pas une obligation
+        manifests = {}
         if self.fabric is not None:
             workspace_id = st.get("workspace_id")
             if not workspace_id:
@@ -238,7 +244,7 @@ class RagGraph:
             if not ordered:
                 return {"hits": [], "refusal": AnswerStatus.NO_CONTEXT.value}
         context, used = build_context(ordered, self.s.max_context_chars)
-        return {"context": context, "used": used, "kinds": kinds, "hits": hits}
+        return {"context": context, "used": used, "kinds": kinds, "hits": hits, "manifests": manifests}
 
     def _expand(self, ordered: list[RetrievedChunk], kinds: dict, hits: list[RetrievedChunk], ws: Optional[str]) -> None:
         """Ajoute les passages adjacents des meilleurs résultats et le début des documents les plus pertinents."""
@@ -269,10 +275,30 @@ class RagGraph:
         return {"prompt": f"<contexte>\n{st['context']}\n</contexte>\n\n{hist}Question : {st['query']}"}
 
     def generate(self, st: RagState) -> RagState:
+        evidence = {}
+        if self.fabric is not None:
+            chunks = []
+            for index, chunk in enumerate(st["used"], 1):
+                record = st["manifests"][chunk.doc_id]
+                encoded = json.dumps(record, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                chunks.append({
+                    "label": f"S{index}", "doc_id": chunk.doc_id, "version": chunk.version,
+                    "chunk_id": chunk.chunk_id, "chunk_index": chunk.chunk_index,
+                    "chunk_sha256": hashlib.sha256(chunk.text.encode("utf-8")).hexdigest(),
+                    "merkle_proof": chunk.merkle_proof, "merkle_root": record["merkle_root"],
+                    "chunk_count": record["chunk_count"], "merkle_format": record["merkle_format"],
+                    "fabric_state_sha256": hashlib.sha256(encoded).hexdigest(),
+                    "document_status": record["status"], "merkle_verified": True,
+                })
+            evidence["generation_evidence"] = {
+                "permission_allowed": True,
+                "context_sha256": hashlib.sha256(st["context"].encode("utf-8")).hexdigest(),
+                "chunks_sent_to_llm": chunks,
+            }
         try:
-            return {"raw_answer": self.llm.generate(SYSTEM_PROMPT, st["prompt"])}
+            return {**evidence, "raw_answer": self.llm.generate(SYSTEM_PROMPT, st["prompt"])}
         except LLMError as e:
-            return {"error": str(e)}
+            return {**evidence, "error": str(e)}
 
     def validate_answer(self, st: RagState) -> RagState:
         if st.get("error"):
@@ -343,4 +369,6 @@ class RagGraph:
             user_id: str | None = None) -> RagAnswer:
         out = self.graph.invoke({"question": question, "workspace_id": workspace_id, "doc_ids": doc_ids,
                                  "top_k": top_k or self.s.top_k, "history": history or [], "user_id": user_id})
-        return out["result"]
+        result = out["result"]
+        result.generation_evidence = out.get("generation_evidence")
+        return result

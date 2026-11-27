@@ -22,13 +22,14 @@ def test_private_history_on_postgresql(monkeypatch):
     monkeypatch.setenv("CHAINRAG_DATABASE_URL", dsn)
     monkeypatch.setenv("CHAINRAG_DEV_USER_ID", "must_not_bypass_login")
     alice, bob = f"alice-{uuid4()}", f"bob-{uuid4()}"
-    admin = f"admin-{uuid4()}"
+    admin, auditor = f"admin-{uuid4()}", f"auditor-{uuid4()}"
     password = "a-long-test-password"
     store = HistoryStore(dsn)
     store.initialize()
     store.set_password(alice, password)
     store.set_password(bob, password)
     store.set_password(admin, password, system_admin=True)
+    store.set_password(auditor, password)
     doc_id = f"DOC_{uuid4().hex}"
     store.save_upload("WS_TEST", doc_id, "1", "policy.txt", "CLEAN")
     assert store.workspace_uploads("WS_TEST")[(doc_id, "1")]["filename"] == "policy.txt"
@@ -70,6 +71,8 @@ def test_private_history_on_postgresql(monkeypatch):
                     {"workspace_id": "WS_TEST", "name": "Finance", "role": "End User"},
                     {"workspace_id": "WS_MANAGED", "name": "Operations", "role": "Workspace Manager"},
                 ])
+            if user == auditor:
+                return httpx.Response(200, json=[{"workspace_id": "WS_TEST", "name": "Finance", "role": "Auditor"}])
             assert user == bob
             return httpx.Response(200, json=[])
         if request.url.path.endswith("/permissions/check"):
@@ -148,6 +151,16 @@ def test_private_history_on_postgresql(monkeypatch):
         created = first.post(chat_path, json={"question": "Alice's question"})
         assert created.status_code == 200
         conversation_id = created.json()["conversation_id"]
+        query_id = created.json()["query_id"]
+        audit_path = f"/workspaces/WS_TEST/audit/queries/{query_id}"
+        assert first.get(audit_path).status_code == 403
+        assert added_user.post("/auth/login", json={"user_id": auditor, "password": password}).status_code == 200
+        journal = added_user.get(audit_path)
+        assert journal.status_code == 200
+        assert journal.json()["query_id"] == query_id
+        assert journal.json()["cited_sources"][0]["chunk_id"] == "chunk"
+        assert "Private" not in journal.text and "Alice's question" not in journal.text
+        assert added_user.get(audit_path.replace("WS_TEST", "WS_OTHER")).status_code == 403
         detail = f"{history_path}/{conversation_id}"
         assert [item["id"] for item in first.get(history_path).json()] == [conversation_id]
         assert second.get(history_path).json() == []

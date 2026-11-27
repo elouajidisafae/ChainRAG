@@ -328,7 +328,13 @@ def test_fabric_status_is_checked_again_before_generation(env, monkeypatch):
         llm = FakeLLM()
         graph = RagGraph(replace(settings, fabric_gateway_url="http://localhost:8001"), embedder, store, llm)
         question = "Combien de jours de congés payés ?"
-        assert graph.ask(question, workspace_id="ws1", user_id="member").status == AnswerStatus.ANSWERED
+        answer = graph.ask(question, workspace_id="ws1", user_id="member")
+        assert answer.status == AnswerStatus.ANSWERED
+        chunks = answer.generation_evidence["chunks_sent_to_llm"]
+        assert len(chunks) == 2 and len(answer.sources) == 1
+        assert chunks[0]["chunk_id"] == answer.sources[0].chunk_id
+        assert all(chunk["merkle_verified"] and chunk["merkle_root"] == root for chunk in chunks)
+        assert all("text" not in chunk for chunk in chunks)
         for chunk in indexed.chunks:
             store.client.set_payload(store.collection, {"text": chunk.text + " modifié"}, [chunk.chunk_id])
         assert graph.ask(question, workspace_id="ws1", user_id="member").status == AnswerStatus.NO_CONTEXT
