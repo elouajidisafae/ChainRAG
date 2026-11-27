@@ -126,28 +126,38 @@ function App() {
 }
 
 function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut: () => void }) {
-  const [workspace, setWorkspace] = useState('');
+  const [workspaceSelection, setWorkspace] = useState('');
   const [availableWorkspaces, setAvailableWorkspaces] = useState<Workspace[]>([]);
   const [workspacesRevision, setWorkspacesRevision] = useState(0);
   const [workspacesLoading, setWorkspacesLoading] = useState(session.history_enabled);
   const [workspaceError, setWorkspaceError] = useState('');
-  const activeWorkspace = availableWorkspaces.find((item) => item.workspace_id === workspace);
-  const [view, setView] = useState<WorkspaceView>('chat');
+  const [requestedView, setView] = useState<WorkspaceView | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadFormOpen, setUploadFormOpen] = useState(false);
-  const canUpload = activeWorkspace?.role === 'Document Manager';
+  const [adminPage, setAdminPage] = useState<'workspaces' | 'users' | 'maintenance'>('workspaces');
+  const documentWorkspaces = availableWorkspaces.filter((item) => ['Document Manager', 'Workspace Manager'].includes(item.role));
+  const reviewWorkspaces = availableWorkspaces.filter((item) => item.role === 'Workspace Manager');
+  const auditWorkspaces = availableWorkspaces.filter((item) => item.role === 'Auditor');
+  const chatWorkspaces = availableWorkspaces.filter((item) => item.role === 'End User');
+  const canChat = !session.history_enabled || chatWorkspaces.length > 0;
+  const availablePages: WorkspaceView[] = [];
+  if (canChat) availablePages.push('chat');
+  if (reviewWorkspaces.length) availablePages.push('review', 'members');
+  if (documentWorkspaces.length) availablePages.push('documents');
+  if (auditWorkspaces.length) availablePages.push('audit');
+  if (session.is_system_admin) availablePages.push('admin');
+  const view = requestedView && availablePages.includes(requestedView) ? requestedView : availablePages[0] ?? null;
   const showDocuments = view === 'documents';
   const showReview = view === 'review';
   const showMembers = view === 'members';
   const showAudit = view === 'audit';
   const showChat = view === 'chat';
-  const showAdmin = view === 'admin' && session.is_system_admin;
-  const [adminPage, setAdminPage] = useState<'workspaces' | 'users' | 'maintenance'>('workspaces');
-  const documentWorkspaces = availableWorkspaces.filter((item) => ['Document Manager', 'Workspace Manager'].includes(item.role));
-  const reviewWorkspaces = availableWorkspaces.filter((item) => item.role === 'Workspace Manager');
-  const auditWorkspaces = availableWorkspaces.filter((item) => item.role === 'Auditor');
-  const viewWorkspaces = showAudit ? auditWorkspaces : showDocuments ? documentWorkspaces : showReview || showMembers ? reviewWorkspaces
-    : availableWorkspaces.filter((item) => ['End User', 'Workspace Manager', 'System Administrator'].includes(item.role));
+  const showAdmin = view === 'admin';
+  const viewWorkspaces = showAudit ? auditWorkspaces : showDocuments ? documentWorkspaces
+    : showReview || showMembers ? reviewWorkspaces : chatWorkspaces;
+  const activeWorkspace = viewWorkspaces.find((item) => item.workspace_id === workspaceSelection);
+  const workspace = session.history_enabled ? activeWorkspace?.workspace_id ?? '' : workspaceSelection;
+  const canUpload = activeWorkspace?.role === 'Document Manager';
   const canChooseWorkspace = !session.history_enabled || viewWorkspaces.length > 0;
   const [documentsRevision, setDocumentsRevision] = useState(0);
   const [workspaceDraft, setWorkspaceDraft] = useState(defaultWorkspace);
@@ -257,7 +267,6 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
     if (view === nextView || pending || uploading) return;
     setView(nextView);
     setUploadFormOpen(false);
-    setWorkspace('');
     setEditingWorkspace(false);
     setHistoryError('');
     openChat(null);
@@ -360,8 +369,8 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
       <header className="app-header">
         <div className="brand"><span className="brand-icon"><Link2 size={21} /></span><span>Chain<span className="accent">RAG</span></span></div>
         <nav className="primary-nav" aria-label="Main navigation">
-          <button className="outline-button" disabled={pending || uploading} aria-current={showChat ? 'page' : undefined}
-            onClick={() => openPage('chat')}><MessageSquare size={16} /> Chat</button>
+          {canChat && <button className="outline-button" disabled={pending || uploading} aria-current={showChat ? 'page' : undefined}
+            onClick={() => openPage('chat')}><MessageSquare size={16} /> Chat</button>}
           {documentWorkspaces.length > 0 && <button className="outline-button" disabled={pending || uploading}
             aria-current={showDocuments ? 'page' : undefined} onClick={() => openPage('documents')}><FileText size={16} /> Documents</button>}
           {reviewWorkspaces.length > 0 && <button className="outline-button" disabled={pending || uploading}
@@ -428,15 +437,13 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
       </aside>}
 
       {showAdmin ? (adminPage === 'maintenance' ? <AdminMaintenance /> : adminPage === 'users' ? <AdminUsers onBusy={setUploading} />
-        : <AdminWorkspaces onBusy={setUploading} onCreated={() => setWorkspacesRevision((value) => value + 1)} />) : !workspace ? <main className="main">
-        <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>{showChat ? 'Document chat' : showDocuments ? 'Documents' : showMembers ? 'Members' : showAudit ? 'Audit' : 'Review'}</h1></div></header>
+        : <AdminWorkspaces onBusy={setUploading} onCreated={() => setWorkspacesRevision((value) => value + 1)} />) : !workspace || !view ? <main className="main">
+        <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>{showChat ? 'Document chat' : showDocuments ? 'Documents' : showMembers ? 'Members' : showAudit ? 'Audit' : showReview ? 'Review' : 'Workspaces'}</h1></div></header>
         <section className="workspace-empty" aria-live="polite">
           <span className="source-icon"><Layers3 size={23} /></span>
           {workspacesLoading ? <h2>Loading workspaces…</h2> : workspaceError ? <h2>Workspaces unavailable</h2>
             : canChooseWorkspace ? <><h2>Select a workspace</h2><p>Choose an available workspace to continue.</p></>
-            : <><h2>No workspaces available</h2><p>{availableWorkspaces.length > 0
-              ? 'Your current workspace roles do not allow chat.'
-              : 'You have no active workspace memberships.'}</p></>}
+            : <><h2>No workspaces available</h2><p>You have no active workspace memberships.</p></>}
         </section>
       </main> : showAudit ? <DocumentAudit key={workspace} workspace={workspace} onBusy={setUploading} /> : showMembers ? <WorkspaceMembers key={workspace} workspace={workspace}
         workspaceName={activeWorkspace?.name ?? workspace} onBusy={setUploading} /> : showReview ? <main className="main">

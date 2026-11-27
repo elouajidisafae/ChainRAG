@@ -399,7 +399,10 @@ def create_app() -> FastAPI:
     def check_chat_access(workspace_id: str, user_id: str):
         try:
             with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
-                require_role(gateway, workspace_id, user_id, "End User")
+                if history is not None:
+                    require_document_role(gateway, workspace_id, user_id, "End User")
+                else:
+                    require_role(gateway, workspace_id, user_id, "End User")
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not verify workspace access in Fabric.") from exc
 

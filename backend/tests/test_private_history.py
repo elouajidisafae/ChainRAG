@@ -69,13 +69,15 @@ def test_private_history_on_postgresql(monkeypatch):
             user = request.url.params["user_id"]
             if user == alice:
                 return httpx.Response(200, json=[
-                    {"workspace_id": "WS_TEST", "name": "Finance", "role": "End User"},
+                    *([{"workspace_id": "WS_TEST", "name": "Finance", "role": "End User"}] if alice in access else []),
                     {"workspace_id": "WS_MANAGED", "name": "Operations", "role": "Workspace Manager"},
                 ])
             if user == auditor:
                 return httpx.Response(200, json=[{"workspace_id": "WS_TEST", "name": "Finance", "role": "Auditor"}])
             assert user == bob
-            return httpx.Response(200, json=[])
+            return httpx.Response(200, json=[
+                {"workspace_id": "WS_TEST", "name": "Finance", "role": "End User"},
+            ] if bob in access else [])
         if request.url.path.startswith("/fabric/audit/queries/"):
             query_id = request.url.path.split("/")[-2]
             if request.method == "POST":
@@ -157,9 +159,11 @@ def test_private_history_on_postgresql(monkeypatch):
         assert first.post(f"{member_path}/revoke", json={"user_id": alice}).status_code == 403
         assert first.post(f"{member_path}/revoke", json={"user_id": bob}).json()["status"] == "REVOKED"
         assert first.get(member_path).json()["members"][-1]["status"] == "REVOKED"
-        assert second.get("/workspaces", params={"user_id": alice}).json() == []
+        assert [row["workspace_id"] for row in second.get("/workspaces", params={"user_id": alice}).json()] == ["WS_TEST"]
         assert first.post(chat_path, headers={"Origin": "https://other.example"}, json={"question": "Blocked write"}).status_code == 403
 
+        assert first.post("/workspaces/WS_MANAGED/chat", json={"question": "Manager has no chat access"}).status_code == 403
+        assert first.get("/workspaces/WS_MANAGED/conversations").status_code == 403
         created = first.post(chat_path, json={"question": "Alice's question"})
         assert created.status_code == 200
         conversation_id = created.json()["conversation_id"]
@@ -189,7 +193,7 @@ def test_private_history_on_postgresql(monkeypatch):
         assert [item["id"] for item in first.get(history_path).json()] == [conversation_id]
         assert second.get(history_path).json() == []
         assert second.get(detail).status_code == 404
-        assert first.get(f"/workspaces/WS_OTHER/conversations/{conversation_id}").status_code == 404
+        assert first.get(f"/workspaces/WS_OTHER/conversations/{conversation_id}").status_code == 403
         assert second.post(chat_path, json={"question": "Cross-account write", "conversation_id": conversation_id}).status_code == 404
         assert len(model_calls) == 1
         assert first.post(chat_path, json={"question": "Follow-up", "conversation_id": conversation_id}).json()["conversation_id"] == conversation_id
