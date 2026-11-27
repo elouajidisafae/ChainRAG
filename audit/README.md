@@ -91,3 +91,9 @@ Une installation neuve avec `bash up.sh` déploie ce chaincode automatiquement. 
 Dans **Audit**, lancer un contrôle, puis cliquer sur **Anchor in Fabric** dans les trois minutes suivant l’émission de l’attestation. Après confirmation, l’interface affiche **Attestation SHA-256** et **Fabric transaction ID**. Cliquer sur **Download audit receipt** pour conserver l’attestation, sa signature et le reçu ensemble.
 
 Le chaincode conserve l’empreinte du JSON canonique formé par les champs `attestation` et `signature`, ainsi que le workspace, le document, la version, l’ID applicatif de l’auditeur et l’ID de transaction. Un nouvel envoi de la même attestation conserve la référence de la première inscription. La transaction utilise l’identité Fabric Org1 de la passerelle. L’API authentifie le compte, contrôle son rôle et vérifie la signature. Le chaincode vérifie l’organisation soumettrice, la délégation et le périmètre documentaire. La fiabilité de l’ancrage dépend de la passerelle interne et des accès Fabric Org1, qui doivent être réservés aux services autorisés.
+
+## Vérifier un reçu téléchargé
+
+Dans **Audit**, sélectionner le workspace du reçu avec le compte auditeur qui l’a émis. Sous **Verify an audit receipt**, choisir le fichier JSON téléchargé depuis **Download audit receipt**, puis cliquer sur **Verify receipt**. Le backend vérifie la signature Ed25519 avec la clé publique configurée, recalcule l’empreinte et consulte `audit_registry` pour comparer le document, la version et la transaction. Le message attendu est **Signature and Fabric anchor verified**.
+
+Cette lecture fonctionne aussi après le délai de trois minutes qui s’applique aux nouvelles demandes d’ancrage. Elle confirme le reçu d’un audit passé. Pour vérifier l’état actuel du fichier ou de Qdrant, lancer un nouvel audit. Le contrôle d’un reçu utilise la passerelle et le backend, avec la clé publique qui correspond au vérificateur ayant signé l’attestation.

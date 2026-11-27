@@ -140,7 +140,11 @@ function VersionHistory({ endpoint, document, revision, workspace, canUploadVers
 
   return <section className="review-form version-history" aria-label="Version history">
     <div className="version-heading">
-      <div><h3>Version history</h3><p className="source-meta">{document.filename ?? document.doc_id}</p></div>
+      <div>
+        <h3>Version history</h3>
+        {document.filename && <p className="source-meta">{document.filename}</p>}
+        <p className="source-meta">Document ID <code>{document.doc_id}</code></p>
+      </div>
       <button type="button" className="outline-button" disabled={uploading || revoking} onClick={onClose}>Close</button>
     </div>
     {notice && <p className="decision-notice" role="status">{notice}</p>}

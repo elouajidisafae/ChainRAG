@@ -177,6 +177,15 @@ class AuditAnchorRequest(BaseModel):
     signature: str = Field(min_length=88, max_length=88)
 
 
+class AuditReceiptReference(BaseModel):
+    attestation_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    tx_id: str = Field(min_length=1, max_length=128)
+
+
+class AuditReceipt(AuditAnchorRequest):
+    anchor: AuditReceiptReference
+
+
 class RevocationRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
     expected_version: str | None = Field(default=None, min_length=1, max_length=32)
@@ -487,6 +496,44 @@ def create_app() -> FastAPI:
             return {"attestation_sha256": digest, "tx_id": receipt["tx_id"]}
         except (httpx.HTTPError, ImportError, TypeError, ValueError, OSError) as exc:
             raise HTTPException(502, "Fabric did not confirm the audit anchor.") from exc
+
+    @app.post("/workspaces/{workspace_id}/audit/verify-receipt")
+    def verify_audit_receipt(workspace_id: str, request: AuditReceipt, user_id: str = Depends(require_user)):
+        if history is None:
+            raise HTTPException(403, "Audit requires an authenticated account.")
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
+                require_document_role(gateway, workspace_id, user_id, "Auditor")
+                public_key = os.environ.get("CHAINRAG_AUDIT_PUBLIC_KEY", "")
+                if not public_key:
+                    raise HTTPException(503, "The audit public key is not configured.")
+                key = load_verifier_key(public_key)
+                envelope = request.model_dump(exclude={"anchor"})
+                try:
+                    payload = verify_attestation(envelope, {
+                        "workspace_id": workspace_id, "auditor_id": user_id,
+                    }, key, historical=True)
+                    digest = sha256_hex(canonical_bytes(envelope))
+                except ValueError as exc:
+                    raise HTTPException(422, "The signature or receipt scope is invalid.") from exc
+                if digest != request.anchor.attestation_sha256:
+                    raise HTTPException(422, "The receipt digest does not match the signed attestation.")
+                response = gateway.get(f"/fabric/audit/anchors/{digest}")
+                if response.status_code == 404:
+                    raise HTTPException(404, "No matching audit anchor was found in Fabric.")
+                anchor = response.raise_for_status().json()
+            expected = {
+                "workspace_id": workspace_id, "auditor_id": user_id, "doc_id": payload["doc_id"],
+                "version": str(payload["version"]), "attestation_sha256": digest, "tx_id": request.anchor.tx_id,
+            }
+            if not isinstance(anchor, dict) or any(anchor.get(k) != v for k, v in expected.items()):
+                raise HTTPException(422, "The receipt does not match the anchor in Fabric.")
+            return {
+                "doc_id": payload["doc_id"], "version": payload["version"], "issued_at": payload["issued_at"],
+                "attestation_sha256": digest, "tx_id": anchor["tx_id"],
+            }
+        except (httpx.HTTPError, ImportError, KeyError, TypeError, ValueError, OSError) as exc:
+            raise HTTPException(502, "Could not check the audit receipt against Fabric.") from exc
 
     @app.get("/workspaces/{workspace_id}/members", response_model=WorkspaceMembersList)
     def workspace_members(workspace_id: str, user_id: str = Depends(require_user)):

@@ -1,4 +1,4 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Path
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 import ipfs_client
@@ -277,3 +277,14 @@ def anchor_attestation(req: AuditAnchorPayload):
         )
     except Exception as exc:
         raise HTTPException(502, "Fabric did not confirm the audit anchor.") from exc
+
+
+@app.get("/fabric/audit/anchors/{digest}")
+def get_audit_anchor(digest: str = Path(pattern=r"^[0-9a-f]{64}$")):
+    try:
+        anchor = fabric_client.fabric_get_audit_anchor(digest)
+    except Exception as exc:
+        raise HTTPException(502, "Fabric could not look up the audit anchor.") from exc
+    if anchor is None or anchor == "":
+        raise HTTPException(404, "Audit anchor not found.")
+    return anchor

@@ -54,7 +54,9 @@ def load_verifier_key(path: str) -> Ed25519PublicKey:
     return key
 
 
-def verify_attestation(envelope: dict, expected: dict, key: Ed25519PublicKey) -> dict:
+def verify_attestation(
+    envelope: dict, expected: dict, key: Ed25519PublicKey, *, historical: bool = False,
+) -> dict:
     from cryptography.exceptions import InvalidSignature
 
     try:
@@ -66,7 +68,7 @@ def verify_attestation(envelope: dict, expected: dict, key: Ed25519PublicKey) ->
             raise ValueError("Unexpected attestation scope.")
         issued = datetime.fromisoformat(payload["issued_at"])
         now = datetime.now(timezone.utc)
-        if not now - timedelta(minutes=3) <= issued <= now + timedelta(seconds=15):
+        if issued > now + timedelta(seconds=15) or (not historical and issued < now - timedelta(minutes=3)):
             raise ValueError("Attestation is outside its validity window.")
         return payload
     except (InvalidSignature, KeyError, TypeError, ValueError, binascii.Error) as exc:

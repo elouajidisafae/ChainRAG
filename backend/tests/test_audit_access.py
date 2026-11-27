@@ -1,7 +1,7 @@
 import base64
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import httpx
@@ -38,6 +38,7 @@ def test_audit_requires_exact_fabric_role_and_consumes_nonce(monkeypatch, tmp_pa
     record = {"workspace_id": "WS_TEST", "doc_id": "DOC_TEST", "version": "1"}
     verifier_calls = []
     anchor_calls = []
+    registry = {}
     real_client = httpx.Client
 
     def upstream(request):
@@ -50,6 +51,9 @@ def test_audit_requires_exact_fabric_role_and_consumes_nonce(monkeypatch, tmp_pa
         if path == "/fabric/audit/anchors":
             anchor_calls.append(json.loads(request.content))
             return httpx.Response(200, json={**anchor_calls[-1], "tx_id": "fabric-tx-1"})
+        if path.startswith("/fabric/audit/anchors/"):
+            anchor = registry.get(path.rsplit("/", 1)[1])
+            return httpx.Response(200, json=anchor) if anchor else httpx.Response(404)
         assert path == "/verify" and request.headers["Authorization"] == "Bearer " + "x" * 40
         fields = json.loads(request.content)
         assert fields.pop("filename") == "policy.txt"
@@ -95,3 +99,26 @@ def test_audit_requires_exact_fabric_role_and_consumes_nonce(monkeypatch, tmp_pa
             "attestation_sha256": digest, "workspace_id": "WS_TEST",
             "doc_id": "DOC_TEST", "version": 1, "auditor_id": auditor,
         }]
+
+        receipt_path = "/workspaces/WS_TEST/audit/verify-receipt"
+        historical_payload = {
+            **envelope["attestation"], "issued_at": (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(),
+        }
+        historical_envelope = {
+            "attestation": historical_payload,
+            "signature": base64.b64encode(key.sign(canonical_bytes(historical_payload))).decode(),
+        }
+        digest = sha256_hex(canonical_bytes(historical_envelope))
+        reference = {"attestation_sha256": digest, "tx_id": "fabric-old-tx"}
+        receipt = {**historical_envelope, "anchor": reference}
+        assert first.post(anchor_path, json=historical_envelope).status_code == 422
+        assert second.post(receipt_path, json=receipt).status_code == 403
+        assert first.post(receipt_path, json=receipt).status_code == 404
+        registry[digest] = {**record, **reference, "auditor_id": auditor}
+        assert first.post(receipt_path, json=receipt).json() == {
+            **reference, "doc_id": "DOC_TEST", "version": 1, "issued_at": historical_payload["issued_at"],
+        }
+        assert first.post(receipt_path, json={**receipt, "anchor": {**reference, "tx_id": "wrong"}}).status_code == 422
+        assert first.post(receipt_path, json={
+            **receipt, "attestation": {**historical_payload, "version": 2},
+        }).status_code == 422
