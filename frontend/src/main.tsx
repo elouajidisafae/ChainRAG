@@ -2,12 +2,13 @@ import { StrictMode, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  ArrowUp, ArrowUpRight, BookOpen, CircleHelp, FileSearch, FileText, Layers3,
+  Activity, ArrowUp, ArrowUpRight, BookOpen, CircleHelp, FileSearch, FileText, Layers3,
   Link2, LoaderCircle, MessageSquare, Plus, ShieldCheck, Users, X,
 } from 'lucide-react';
 import { AdminMaintenance } from './AdminMaintenance';
 import { AdminUsers } from './AdminUsers';
 import { AdminWorkspaces } from './AdminWorkspaces';
+import { MyActivity } from './MyActivity';
 import { DocumentAudit } from './DocumentAudit';
 import { DocumentList } from './DocumentList';
 import { Documents } from './Documents';
@@ -39,7 +40,7 @@ type Workspace = { workspace_id: string; name: string; role: string };
 type ConversationSummary = Pick<Conversation, 'id' | 'title'>;
 type SelectedSource = { turnId: string; source: Source };
 
-type WorkspaceView = 'chat' | 'documents' | 'review' | 'members' | 'audit' | 'admin';
+type WorkspaceView = 'chat' | 'documents' | 'review' | 'members' | 'audit' | 'admin' | 'activity';
 
 const defaultWorkspace = 'WS_IMPORT_DEMO';
 const prompts = [
@@ -126,7 +127,8 @@ function App() {
 }
 
 function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut: () => void }) {
-  const [workspaceSelection, setWorkspace] = useState('');
+  const preferenceKey = session.user_id ? `chainrag.workspace.${session.user_id}` : '';
+  const [workspaceSelection, setWorkspace] = useState(() => preferenceKey ? localStorage.getItem(preferenceKey) ?? '' : '');
   const [availableWorkspaces, setAvailableWorkspaces] = useState<Workspace[]>([]);
   const [workspacesRevision, setWorkspacesRevision] = useState(0);
   const [workspacesLoading, setWorkspacesLoading] = useState(session.history_enabled);
@@ -146,13 +148,16 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
   if (documentWorkspaces.length) availablePages.push('documents');
   if (auditWorkspaces.length) availablePages.push('audit');
   if (session.is_system_admin) availablePages.push('admin');
-  const view = requestedView && availablePages.includes(requestedView) ? requestedView : availablePages[0] ?? null;
+  const canOpenRequestedPage = requestedView === 'activity' ? session.history_enabled
+    : requestedView !== null && availablePages.includes(requestedView);
+  const view = canOpenRequestedPage ? requestedView : availablePages[0] ?? null;
   const showDocuments = view === 'documents';
   const showReview = view === 'review';
   const showMembers = view === 'members';
   const showAudit = view === 'audit';
   const showChat = view === 'chat';
   const showAdmin = view === 'admin';
+  const showActivity = view === 'activity';
   const viewWorkspaces = showAudit ? auditWorkspaces : showDocuments ? documentWorkspaces
     : showReview || showMembers ? reviewWorkspaces : chatWorkspaces;
   const activeWorkspace = viewWorkspaces.find((item) => item.workspace_id === workspaceSelection);
@@ -290,6 +295,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
     if (!value || pending || uploading) return;
     if (value !== workspace) {
       setWorkspace(value);
+      if (preferenceKey) localStorage.setItem(preferenceKey, value);
       setUploadFormOpen(false);
       if (session.history_enabled) {
         setHistoryLoading(showChat);
@@ -365,7 +371,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
   const sources = sourceTurn?.answer?.sources ?? [];
 
   return (
-    <div className={`shell ${showSources ? '' : 'sources-closed'} ${showAdmin ? 'admin-layout' : ''}`}>
+    <div className={`shell ${showSources ? '' : 'sources-closed'} ${showAdmin ? 'admin-layout' : ''} ${showActivity ? 'activity-layout' : ''}`}>
       <header className="app-header">
         <div className="brand"><span className="brand-icon"><Link2 size={21} /></span><span>Chain<span className="accent">RAG</span></span></div>
         <nav className="primary-nav" aria-label="Main navigation">
@@ -379,12 +385,14 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
             aria-current={showMembers ? 'page' : undefined} onClick={() => openPage('members')}><Users size={16} /> Members</button>}
           {auditWorkspaces.length > 0 && <button className="outline-button" disabled={pending || uploading}
             aria-current={showAudit ? 'page' : undefined} onClick={() => openPage('audit')}><ShieldCheck size={16} /> Audit</button>}
+          {session.history_enabled && <button className="outline-button" disabled={pending || uploading}
+            aria-current={showActivity ? 'page' : undefined} onClick={() => openPage('activity')}><Activity size={16} /> My Activity</button>}
           {session.is_system_admin && <button className="outline-button" disabled={pending || uploading}
             aria-current={showAdmin ? 'page' : undefined} onClick={() => openPage('admin')}><ShieldCheck size={16} /> Administration</button>}
         </nav>
         {session.user_id && <div className="account-actions"><span>{session.user_id}</span><button className="outline-button" disabled={pending || uploading} onClick={() => void signOut()}>Sign out</button></div>}
       </header>
-      {showAdmin ? <aside className="sidebar admin-sidebar">
+      {showActivity ? null : showAdmin ? <aside className="sidebar admin-sidebar">
         <nav className="admin-nav" aria-label="Administration pages">
           <button className="outline-button" disabled={uploading} aria-current={adminPage === 'workspaces' ? 'page' : undefined}
             onClick={() => setAdminPage('workspaces')}>Workspaces</button>
@@ -436,7 +444,8 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
         {showChat && workspace && <div className="sidebar-footer"><ShieldCheck size={18} /><span>Sources checked before generation</span></div>}
       </aside>}
 
-      {showAdmin ? (adminPage === 'maintenance' ? <AdminMaintenance /> : adminPage === 'users' ? <AdminUsers onBusy={setUploading} />
+      {showActivity ? <MyActivity initialWorkspace={availableWorkspaces.some(item => item.workspace_id === workspaceSelection) ? workspaceSelection : ''} />
+        : showAdmin ? (adminPage === 'maintenance' ? <AdminMaintenance /> : adminPage === 'users' ? <AdminUsers onBusy={setUploading} />
         : <AdminWorkspaces onBusy={setUploading} onCreated={() => setWorkspacesRevision((value) => value + 1)} />) : !workspace || !view ? <main className="main">
         <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>{showChat ? 'Document chat' : showDocuments ? 'Documents' : showMembers ? 'Members' : showAudit ? 'Audit' : showReview ? 'Review' : 'Workspaces'}</h1></div></header>
         <section className="workspace-empty" aria-live="polite">

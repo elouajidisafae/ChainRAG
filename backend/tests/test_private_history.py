@@ -72,6 +72,8 @@ def test_private_history_on_postgresql(monkeypatch):
                     *([{"workspace_id": "WS_TEST", "name": "Finance", "role": "End User"}] if alice in access else []),
                     {"workspace_id": "WS_MANAGED", "name": "Operations", "role": "Workspace Manager"},
                 ])
+            if user == admin:
+                return httpx.Response(200, json=[])
             if user == auditor:
                 return httpx.Response(200, json=[{"workspace_id": "WS_TEST", "name": "Finance", "role": "Auditor"}])
             assert user == bob
@@ -207,10 +209,20 @@ def test_private_history_on_postgresql(monkeypatch):
         assert len(restored.json()["turns"]) == 2
         assert restored.json()["turns"][0]["answer"]["sources"][0]["doc_id"] == "DOC_HISTORY"
 
+        personal = first.get("/activity").json()
+        assert {entry["action"] for entry in personal["entries"]} == {"conversation", "membership_changed"}
+        assert second.get("/activity").json()["entries"] == []
+        assert any(entry["action"] == "workspace_created" for entry in administrator.get("/activity").json()["entries"])
+        assert [item["action"] for item in first.get("/activity", params={
+            "workspace": "WS_TEST", "action": "conversation",
+        }).json()["entries"]] == ["conversation"]
+        assert first.get("/activity", params={"workspace": "administration"}).json()["entries"] == []
+
         doc_status = "REVOKED"
         hidden = first.get(detail).json()["turns"][0]["answer"]
         assert hidden["status"] == "SOURCE_UNAVAILABLE" and hidden["sources"] == []
         assert "Private excerpt" not in hidden["answer"]
         access.remove(alice)
+        assert first.get("/activity", params={"workspace": "WS_TEST"}).json()["entries"] == []
         assert first.get(history_path).status_code == 403
         assert first.get(detail).status_code == 403

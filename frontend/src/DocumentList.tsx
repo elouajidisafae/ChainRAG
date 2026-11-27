@@ -294,6 +294,17 @@ export function DocumentList({ workspace, review = false, userId, revision, canU
         <span className="source-icon"><FileText size={19} /></span>
         <div><h2>{review ? 'Pending reviews' : 'Workspace documents'}</h2></div>
       </div>
+      {!loading && !error && <dl className="workspace-metrics" aria-label={review ? 'Review statistics' : 'Document statistics'}>
+        {review ? <>
+          <div><dt>Awaiting review</dt><dd>{visible.length}</dd></div>
+          <div><dt>Needs another reviewer</dt><dd>{visible.filter(item => item.author_id === userId).length}</dd></div>
+        </> : <>
+          <div><dt>Listed records</dt><dd>{visible.length}</dd></div>
+          {['PENDING', 'APPROVED', 'REJECTED', 'REVOKED'].map(status => <div key={status}>
+            <dt>{statusLabels[status]}</dt><dd>{visible.filter(item => item.status === status).length}</dd>
+          </div>)}
+        </>}
+      </dl>}
       {loading && <p className="waiting" role="status"><LoaderCircle size={16} /> Loading documents…</p>}
       {notice && <p className="decision-notice" role="status">{notice}</p>}
       {error && <p className="error" role="alert">{error}</p>}

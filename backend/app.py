@@ -1,4 +1,5 @@
 """API locale d’import documentaire pour ChainRAG."""
+import logging
 import os
 from datetime import datetime, timezone
 from dataclasses import asdict, replace
@@ -28,6 +29,8 @@ from chainrag_rag.ingestion.extract import ExtractionError
 from chainrag_rag.pipeline import DocumentPreparer
 from chainrag_rag.service import build_services
 from chainrag_rag.vectorstore import VectorStoreError
+
+logger = logging.getLogger(__name__)
 
 SESSION_COOKIE = "chainrag_session"
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -329,6 +332,30 @@ def create_app() -> FastAPI:
         response.delete_cookie(SESSION_COOKIE, secure=secure_cookie, httponly=True, samesite="strict")
         return {"signed_out": True}
 
+    def record_activity(user_id, workspace_id, action, target, result, tx_id=None):
+        if history is None:
+            return
+        try:
+            history.record_activity(user_id, workspace_id, action, target, result, tx_id or None)
+        except history.database_error:
+            logger.exception("Could not record confirmed activity: %s", action)
+
+    @app.get("/activity")
+    def my_activity(workspace: str = "all", action: str = "all", user_id: str = Depends(require_user)):
+        if history is None:
+            raise HTTPException(503, "Personal activity requires PostgreSQL.")
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
+                memberships = fetch_workspaces(gateway, user_id)
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Could not verify workspace access.") from exc
+        is_admin = history.is_system_admin(user_id)
+        result = history.activity(
+            user_id, [item.workspace_id for item in memberships],
+            [item.workspace_id for item in memberships if item.role == "End User"], is_admin, workspace, action,
+        )
+        return {**result, "workspaces": memberships, "is_admin": is_admin}
+
     @app.get("/admin/maintenance", response_model=list[ServiceCheck], dependencies=[Depends(require_system_admin)])
     def maintenance():
         def probe_local_qdrant() -> bool | None:
@@ -352,20 +379,22 @@ def create_app() -> FastAPI:
         return history.list_accounts()
 
     @app.post("/admin/users", response_model=AdminUser, status_code=201, dependencies=[Depends(require_system_admin)])
-    def create_user(request: CreateUserRequest):
+    def create_user(request: CreateUserRequest, actor: str = Depends(require_user)):
         password = request.password.get_secret_value()
         if not 12 <= len(password) <= 256:
             raise HTTPException(422, "The password must contain 12 to 256 characters.")
         account = history.create_account(request.user_id, password)
         if account is None:
             raise HTTPException(409, "An account with this ID already exists.")
+        record_activity(actor, None, "account_created", request.user_id, "created")
         return account
 
     @app.patch("/admin/users/{user_id}", response_model=AdminUser, dependencies=[Depends(require_system_admin)])
-    def change_account_status(user_id: str, request: UserStatusRequest):
+    def change_account_status(user_id: str, request: UserStatusRequest, actor: str = Depends(require_user)):
         account = history.set_account_active(user_id, request.is_active)
         if account is None:
             raise HTTPException(404, "This account cannot be changed here.")
+        record_activity(actor, None, "account_status", user_id, "active" if request.is_active else "disabled")
         return account
 
     @app.get("/admin/workspaces", response_model=AdminWorkspaceList, dependencies=[Depends(require_system_admin)])
@@ -378,7 +407,7 @@ def create_app() -> FastAPI:
             raise HTTPException(502, "Could not load workspaces from Fabric.") from exc
 
     @app.post("/admin/workspaces", response_model=AdminWorkspace, status_code=201, dependencies=[Depends(require_system_admin)])
-    def create_workspace(request: CreateWorkspaceRequest):
+    def create_workspace(request: CreateWorkspaceRequest, actor: str = Depends(require_user)):
         name = request.name.strip()
         if not name:
             raise HTTPException(422, "Enter a workspace name.")
@@ -394,6 +423,7 @@ def create_app() -> FastAPI:
                     raise HTTPException(502, "Fabric did not confirm workspace creation.")
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not create the workspace in Fabric.") from exc
+        record_activity(actor, None, "workspace_created", f"{name} ({request.owner_id})", "created")
         return AdminWorkspace(workspace_id=workspace_id, name=name, owner_id=request.owner_id, is_active=True)
 
     def check_chat_access(workspace_id: str, user_id: str):
@@ -474,6 +504,7 @@ def create_app() -> FastAPI:
                 "qdrant": {"observed_by": "backend", **observation.model_dump()},
             }
             verify_attestation(envelope, scope, key)
+            record_activity(user_id, workspace_id, "document_audited", f"{doc_id} · v{version}", envelope["attestation"]["result"])
             return {"attestation": envelope["attestation"], "signature": envelope["signature"]}
         except (httpx.HTTPError, ImportError, TypeError, ValueError, OSError) as exc:
             raise HTTPException(502, "The version could not be verified against Fabric.") from exc
@@ -507,6 +538,7 @@ def create_app() -> FastAPI:
                 or not isinstance(receipt.get("tx_id"), str) or not receipt["tx_id"]
             ):
                 raise ValueError("Invalid Fabric audit receipt.")
+            record_activity(user_id, workspace_id, "document_anchored", f"{doc_id} · v{version}", "verified", receipt["tx_id"])
             return {"attestation_sha256": digest, "tx_id": receipt["tx_id"]}
         except (httpx.HTTPError, ImportError, TypeError, ValueError, OSError) as exc:
             raise HTTPException(502, "Fabric did not confirm the audit anchor.") from exc
@@ -542,6 +574,7 @@ def create_app() -> FastAPI:
             }
             if not isinstance(anchor, dict) or any(anchor.get(k) != v for k, v in expected.items()):
                 raise HTTPException(422, "The receipt does not match the anchor in Fabric.")
+            record_activity(user_id, workspace_id, "receipt_verified", f"{payload['doc_id']} · v{payload['version']}", "verified", anchor["tx_id"])
             return {
                 "doc_id": payload["doc_id"], "version": payload["version"], "issued_at": payload["issued_at"],
                 "attestation_sha256": digest, "tx_id": anchor["tx_id"],
@@ -594,6 +627,7 @@ def create_app() -> FastAPI:
                 raise HTTPException(502, "Fabric did not confirm the membership change.")
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not change this workspace membership in Fabric.") from exc
+        record_activity(manager_id, workspace_id, "membership_changed", account_id, role or "revoked", result.get("tx_id"))
         return {"status": "REVOKED" if role is None else "ACTIVE"}
 
     @app.put("/workspaces/{workspace_id}/members")
@@ -776,6 +810,7 @@ def create_app() -> FastAPI:
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "La passerelle Fabric/IPFS n’a pas confirmé l’opération.") from exc
 
+        record_activity(user_id, workspace_id, "document_uploaded", f"{prepared.filename} · v{prepared.version}", "pending")
         return ImportedDocument(
             doc_id=doc_id,
             workspace_id=workspace_id,
@@ -846,6 +881,7 @@ def create_app() -> FastAPI:
                 else:
                     endpoint = f"/fabric/documents/{quote(doc_id, safe='')}/versions/{version}/activate"
                     gateway.post(endpoint, headers=review_headers(), json=decision).raise_for_status()
+                    result = {}
                     confirmed = fetch_document(gateway, workspace_id, doc_id)
                 if not isinstance(confirmed, dict) or any(
                     confirmed.get(key) != value for key, value in {
@@ -859,6 +895,7 @@ def create_app() -> FastAPI:
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "La passerelle Fabric/IPFS n’a pas confirmé l’opération.") from exc
 
+        record_activity(user_id, workspace_id, "document_approved", f"{doc_id} · v{version}", "approved", result.get("tx_id"))
         return ApprovedDocument(
             doc_id=doc_id, workspace_id=workspace_id, version=version, status="APPROVED",
             indexed_chunks=len(stored_chunks),
@@ -915,6 +952,7 @@ def create_app() -> FastAPI:
                 else:
                     endpoint = f"/fabric/documents/{quote(doc_id, safe='')}/versions/{version}/reject"
                     gateway.post(endpoint, headers=review_headers(), json=decision).raise_for_status()
+                    result = {}
                     confirmed = fetch_version(gateway, workspace_id, doc_id, version)
                 if not isinstance(confirmed, dict) or any(confirmed.get(key) != value for key, value in {
                     "doc_id": doc_id, "workspace_id": workspace_id, "version": str(version), "status": "REJECTED",
@@ -922,6 +960,7 @@ def create_app() -> FastAPI:
                     raise HTTPException(502, "Fabric did not confirm the rejection.")
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not record the rejection in Fabric.") from exc
+        record_activity(user_id, workspace_id, "document_rejected", f"{doc_id} · v{version}", "rejected", result.get("tx_id"))
         return {"doc_id": doc_id, "version": version, "status": "REJECTED"}
 
     def query_anchor_state(response: httpx.Response, workspace_id: str, query_id: UUID, digest: str) -> dict:
@@ -981,6 +1020,8 @@ def create_app() -> FastAPI:
                 anchor = query_anchor_state(response, workspace_id, query_id, digest)
                 if anchor["status"] not in {"VERIFIED", "MISMATCH"}:
                     raise ValueError("Fabric query anchor unavailable.")
+                if anchor["status"] == "VERIFIED":
+                    record_activity(user_id, workspace_id, "query_anchored", str(query_id), "verified", anchor["tx_id"])
                 return anchor
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Fabric did not confirm the query audit anchor.") from exc
@@ -1061,12 +1102,14 @@ def create_app() -> FastAPI:
                     if record.get("version") != request.expected_version:
                         raise HTTPException(409, "The active version has changed. Reload the document and try again.")
                     payload["expected_version"] = request.expected_version
-                gateway.post("/fabric/documents/revoke", json=payload).raise_for_status()
+                receipt = gateway.post("/fabric/documents/revoke", json=payload).raise_for_status()
                 confirmed = fetch_document(gateway, workspace_id, doc_id)
                 if confirmed.get("status") != "REVOKED" or confirmed.get("version") != record.get("version"):
                     raise HTTPException(502, "Fabric n’a pas confirmé la révocation.")
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "La passerelle Fabric n’a pas confirmé l’opération.") from exc
+        record_activity(user_id, workspace_id, "document_revoked", f"{doc_id} · v{record['version']}", "revoked",
+                        receipt.json().get("tx_id") if receipt.headers.get("content-type", "").startswith("application/json") else None)
         return {"doc_id": doc_id, "workspace_id": workspace_id, "status": "REVOKED"}
 
     return app

@@ -74,6 +74,11 @@ export function AdminWorkspaces({ onBusy, onCreated }: {
       {notice && <p className="decision-notice" role="status">{notice}</p>}
       {!directory && !error && <p className="waiting" role="status"><LoaderCircle size={16} /> Loading workspaces…</p>}
       {directory && <>
+        <dl className="upload-card workspace-metrics" aria-label="Workspace statistics">
+          <div><dt>Total workspaces</dt><dd>{directory.workspaces.length}</dd></div>
+          <div><dt>Active workspaces</dt><dd>{directory.workspaces.filter(item => item.is_active).length}</dd></div>
+          <div><dt>Active accounts</dt><dd>{directory.accounts.length}</dd></div>
+        </dl>
         <section className="upload-card" aria-labelledby="create-workspace">
           <h2 id="create-workspace">Create a workspace</h2>
           <form className="upload-form review-form" onSubmit={create}>

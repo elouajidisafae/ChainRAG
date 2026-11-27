@@ -33,6 +33,17 @@ CREATE TABLE IF NOT EXISTS audit_challenges (
     nonce text NOT NULL,
     PRIMARY KEY (auditor_id, nonce)
 );
+CREATE TABLE IF NOT EXISTS account_activity (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id text NOT NULL REFERENCES chat_users(user_id),
+    workspace_id text,
+    action text NOT NULL,
+    target text NOT NULL,
+    result text NOT NULL,
+    tx_id text,
+    occurred_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS account_activity_by_user ON account_activity (user_id, occurred_at DESC);
 CREATE TABLE IF NOT EXISTS rag_query_audit (
     query_id uuid PRIMARY KEY,
     workspace_id text NOT NULL,
@@ -72,6 +83,8 @@ def token_digest(token: str) -> str:
 
 
 class HistoryStore:
+    database_error = psycopg.Error
+
     def __init__(self, dsn: str):
         self.dsn = dsn
 
@@ -184,6 +197,36 @@ class HistoryStore:
                 INSERT INTO audit_challenges (auditor_id, nonce) VALUES (%s, %s)
                 ON CONFLICT DO NOTHING RETURNING nonce
             """, (auditor_id, nonce)).fetchone() is not None
+
+    def record_activity(self, user_id, workspace_id, action, target, result, tx_id=None):
+        with self.connect() as db:
+            db.execute("""
+                INSERT INTO account_activity (user_id, workspace_id, action, target, result, tx_id)
+                VALUES (%s, %s, %s, %s, %s, %s)
+            """, (user_id, workspace_id, action, target, result, tx_id))
+
+    def activity(self, user_id, workspace_ids, chat_workspace_ids, is_admin, workspace, action):
+        scope = """
+            WITH visible AS (
+                SELECT workspace_id, action, target, result, tx_id, occurred_at
+                FROM account_activity WHERE user_id = %s
+                  AND (workspace_id = ANY(%s) OR (workspace_id IS NULL AND %s))
+                UNION ALL
+                SELECT workspace_id, 'conversation', title, 'saved', NULL, updated_at
+                FROM conversations WHERE owner_user_id = %s AND workspace_id = ANY(%s)
+            ), scoped AS (
+                SELECT * FROM visible WHERE %s = 'all'
+                    OR (%s = 'administration' AND workspace_id IS NULL) OR workspace_id = %s
+            )
+        """
+        params = (user_id, workspace_ids, is_admin, user_id, chat_workspace_ids, workspace, workspace, workspace)
+        with self.connect() as db:
+            counts = db.execute(scope + "SELECT action, count(*) AS count FROM scoped GROUP BY action", params).fetchall()
+            entries = db.execute(scope + """
+                SELECT * FROM scoped WHERE %s = 'all' OR action = %s
+                ORDER BY occurred_at DESC, action, target LIMIT 100
+            """, (*params, action, action)).fetchall()
+        return {"counts": counts, "entries": entries}
 
     def list_conversations(self, user_id: str, workspace_id: str) -> list[dict]:
         with self.connect() as db:
