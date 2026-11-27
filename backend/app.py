@@ -240,6 +240,11 @@ def require_document_role(gateway: httpx.Client, workspace_id: str, user_id: str
         raise HTTPException(403, "Your assigned workspace role does not allow this action.")
 
 
+def review_headers() -> dict[str, str]:
+    token = os.environ.get("CHAINRAG_FABRIC_REVIEW_TOKEN", "")
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
 def require_independent_reviewer(record: dict, user_id: str) -> None:
     if not record.get("author_id") or record["author_id"] == user_id:
         raise HTTPException(403, "This document needs a reviewer other than its submitter.")
@@ -831,13 +836,13 @@ def create_app() -> FastAPI:
 
                 decision = {"validator_id": user_id, "comment": request.comment}
                 if version == 1:
-                    result = gateway.post("/fabric/documents/validate", json={
+                    result = gateway.post("/fabric/documents/validate", headers=review_headers(), json={
                         **decision, "doc_id": doc_id, "decision": "APPROVE",
                     }).raise_for_status().json()
                     confirmed = result.get("document") if isinstance(result, dict) else None
                 else:
                     endpoint = f"/fabric/documents/{quote(doc_id, safe='')}/versions/{version}/activate"
-                    gateway.post(endpoint, json=decision).raise_for_status()
+                    gateway.post(endpoint, headers=review_headers(), json=decision).raise_for_status()
                     confirmed = fetch_document(gateway, workspace_id, doc_id)
                 if not isinstance(confirmed, dict) or any(
                     confirmed.get(key) != value for key, value in {
@@ -900,13 +905,13 @@ def create_app() -> FastAPI:
                     raise HTTPException(409, "Only a pending version can be rejected.")
                 decision = {"validator_id": user_id, "comment": comment}
                 if version == 1:
-                    result = gateway.post("/fabric/documents/validate", json={
+                    result = gateway.post("/fabric/documents/validate", headers=review_headers(), json={
                         **decision, "doc_id": doc_id, "decision": "REJECT",
                     }).raise_for_status().json()
                     confirmed = result.get("document") if isinstance(result, dict) else None
                 else:
                     endpoint = f"/fabric/documents/{quote(doc_id, safe='')}/versions/{version}/reject"
-                    gateway.post(endpoint, json=decision).raise_for_status()
+                    gateway.post(endpoint, headers=review_headers(), json=decision).raise_for_status()
                     confirmed = fetch_version(gateway, workspace_id, doc_id, version)
                 if not isinstance(confirmed, dict) or any(confirmed.get(key) != value for key, value in {
                     "doc_id": doc_id, "workspace_id": workspace_id, "version": str(version), "status": "REJECTED",

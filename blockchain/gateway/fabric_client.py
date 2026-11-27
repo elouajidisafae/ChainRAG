@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import subprocess
@@ -25,7 +26,7 @@ def _org1_env() -> dict:
     return env
 
 
-def _invoke(cc_name: str, fn: str, args: list) -> dict:
+def _invoke(cc_name: str, fn: str, args: list, *, signer_msp: Path | None = None) -> dict:
     orderer_ca = NETWORK_DIR / "organizations/ordererOrganizations/example.com/orderers/orderer.example.com/msp/tlscacerts/tlsca.example.com-cert.pem"
     org1_ca = NETWORK_DIR / "organizations/peerOrganizations/org1.example.com/peers/peer0.org1.example.com/tls/ca.crt"
     org2_ca = NETWORK_DIR / "organizations/peerOrganizations/org2.example.com/peers/peer0.org2.example.com/tls/ca.crt"
@@ -44,7 +45,10 @@ def _invoke(cc_name: str, fn: str, args: list) -> dict:
         "-c", payload,
     ]
 
-    res = subprocess.run(cmd, cwd=str(NETWORK_DIR), env=_org1_env(), capture_output=True, text=True, timeout=30)
+    env = _org1_env()
+    if signer_msp is not None:
+        env["CORE_PEER_MSPCONFIGPATH"] = str(signer_msp)
+    res = subprocess.run(cmd, cwd=str(NETWORK_DIR), env=env, capture_output=True, text=True, timeout=30)
     if res.returncode != 0:
         raise RuntimeError(f"Fabric invoke error ({fn}): {res.stderr.strip()}")
 
@@ -84,8 +88,19 @@ def fabric_register_document_with_merkle(
     return {**res, "doc_id": doc_id, "status": "PENDING"}
 
 
+def reviewer_msp(user_id: str) -> Path | None:
+    root = os.environ.get("CHAINRAG_FABRIC_REVIEWER_MSPS")
+    if not root:
+        return None
+    directory = hashlib.sha256(user_id.encode("utf-8")).hexdigest()
+    msp = Path(root).expanduser().resolve() / directory / "msp"
+    if msp.exists() and not (msp / "signcerts").is_dir():
+        raise ValueError("Incomplete reviewer Fabric identity.")
+    return msp if msp.is_dir() else None
+
+
 def fabric_validate_document(doc_id: str, validator_id: str, decision: str, comment: str) -> dict:
-    res = _invoke("document_registry", "ValidateDocument", [doc_id, validator_id, decision, comment])
+    res = _invoke("document_registry", "ValidateDocument", [doc_id, validator_id, decision, comment], signer_msp=reviewer_msp(validator_id))
     doc = fabric_get_document(doc_id)
     hist = fabric_get_document_history(doc_id)
     tx_id = hist[0]["tx_id"] if hist else ""
@@ -133,7 +148,7 @@ def fabric_stage_document_version(
 
 
 def fabric_activate_document_version(doc_id: str, version: str, validator_id: str, comment: str) -> dict:
-    return _invoke("document_registry", "ActivateDocumentVersion", [doc_id, version, validator_id, comment])
+    return _invoke("document_registry", "ActivateDocumentVersion", [doc_id, version, validator_id, comment], signer_msp=reviewer_msp(validator_id))
 
 
 def fabric_get_document_version(doc_id: str, version: str) -> dict:
@@ -153,7 +168,7 @@ def fabric_list_document_versions(doc_id: str) -> list[dict]:
 
 
 def fabric_reject_document_version(doc_id: str, version: str, validator_id: str, comment: str) -> dict:
-    return _invoke("document_registry", "RejectDocumentVersion", [doc_id, version, validator_id, comment])
+    return _invoke("document_registry", "RejectDocumentVersion", [doc_id, version, validator_id, comment], signer_msp=reviewer_msp(validator_id))
 
 
 def fabric_revoke_active_version(doc_id: str, version: str, user_id: str, reason: str) -> dict:

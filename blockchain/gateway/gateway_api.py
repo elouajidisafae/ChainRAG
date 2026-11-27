@@ -1,6 +1,8 @@
+import hmac
+import os
 from uuid import UUID
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Path
+from fastapi import Depends, FastAPI, Header, UploadFile, File, HTTPException, Path
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 import ipfs_client
@@ -88,7 +90,17 @@ def register_merkle_doc(req: RegisterMerkleDocPayload):
         raise HTTPException(status_code=400, detail=str(e))
 
 
-@app.post("/fabric/documents/validate")
+def require_review_backend(authorization: str = Header(default="")):
+    if not os.environ.get("CHAINRAG_FABRIC_REVIEWER_MSPS"):
+        return
+    token = os.environ.get("CHAINRAG_FABRIC_REVIEW_TOKEN", "")
+    if len(token) < 32:
+        raise HTTPException(503, "The Fabric review service token is not configured.")
+    if not hmac.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
+        raise HTTPException(403, "Review signing is reserved for the application backend.")
+
+
+@app.post("/fabric/documents/validate", dependencies=[Depends(require_review_backend)])
 def validate_doc(req: ValidateDocPayload):
     try:
         return fabric_client.fabric_validate_document(
@@ -172,7 +184,7 @@ def stage_version(doc_id: str, req: StageVersionPayload):
         raise HTTPException(status_code=400, detail=str(e))
 
 
-@app.post("/fabric/documents/{doc_id}/versions/{version}/activate")
+@app.post("/fabric/documents/{doc_id}/versions/{version}/activate", dependencies=[Depends(require_review_backend)])
 def activate_version(doc_id: str, version: str, req: ActivateVersionPayload):
     try:
         return fabric_client.fabric_activate_document_version(doc_id, version, req.validator_id, req.comment)
@@ -212,7 +224,7 @@ def list_document_versions(doc_id: str):
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@app.post("/fabric/documents/{doc_id}/versions/{version}/reject")
+@app.post("/fabric/documents/{doc_id}/versions/{version}/reject", dependencies=[Depends(require_review_backend)])
 def reject_version(doc_id: str, version: str, req: ActivateVersionPayload):
     try:
         return fabric_client.fabric_reject_document_version(doc_id, version, req.validator_id, req.comment)
