@@ -183,3 +183,19 @@ def fabric_anchor_attestation(digest: str, workspace_id: str, doc_id: str, versi
 
 def fabric_get_audit_anchor(digest: str):
     return _query("audit_registry", "GetAnchor", [digest])
+
+
+def fabric_get_query_anchor(query_id: str):
+    return _query("audit_registry", "GetQueryAnchor", [query_id])
+
+
+def fabric_anchor_query_log(query_id: str, workspace_id: str, digest: str, auditor_id: str):
+    try:
+        _invoke("audit_registry", "AnchorQueryLog", [query_id, workspace_id, digest, auditor_id])
+    except (RuntimeError, subprocess.TimeoutExpired):
+        # The first transaction may already have committed, including during concurrent submissions.
+        anchor = fabric_get_query_anchor(query_id)
+        if not anchor:
+            raise
+        return anchor
+    return fabric_get_query_anchor(query_id)

@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from fastapi import FastAPI, UploadFile, File, HTTPException, Path
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -288,3 +290,28 @@ def get_audit_anchor(digest: str = Path(pattern=r"^[0-9a-f]{64}$")):
     if anchor is None or anchor == "":
         raise HTTPException(404, "Audit anchor not found.")
     return anchor
+
+
+class QueryAnchorPayload(BaseModel):
+    workspace_id: str = Field(min_length=1, max_length=128)
+    log_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    auditor_id: str = Field(min_length=1, max_length=128)
+
+
+@app.get("/fabric/audit/queries/{query_id}/anchor")
+def get_query_anchor(query_id: UUID):
+    try:
+        anchor = fabric_client.fabric_get_query_anchor(str(query_id))
+    except Exception as exc:
+        raise HTTPException(502, "Fabric could not look up the query anchor.") from exc
+    if anchor is None or anchor == "":
+        raise HTTPException(404, "Query anchor not found.")
+    return anchor
+
+
+@app.post("/fabric/audit/queries/{query_id}/anchor")
+def anchor_query_log(query_id: UUID, req: QueryAnchorPayload):
+    try:
+        return fabric_client.fabric_anchor_query_log(str(query_id), req.workspace_id, req.log_sha256, req.auditor_id)
+    except Exception as exc:
+        raise HTTPException(502, "Fabric could not confirm the query anchor.") from exc

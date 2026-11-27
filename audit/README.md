@@ -102,4 +102,19 @@ Cette lecture fonctionne aussi après le délai de trois minutes qui s’appliqu
 
 Avec un compte autorisé à utiliser **Chat**, poser une nouvelle question et copier le **Query ID** affiché sous la réponse. Se connecter avec un compte ayant le rôle **Auditor** dans le même workspace. Dans **Audit → Query audit log**, coller cet identifiant et cliquer sur **Find query**. Les compteurs séparent les chunks envoyés au modèle et les sources citées. **Audit evidence JSON** donne les références exactes, les preuves Merkle, l’empreinte du contexte envoyé et l’empreinte de la réponse. L’empreinte de chaque chunk porte sur le chunk complet vérifié. L’empreinte du contexte porte sur le texte effectivement assemblé, y compris une éventuelle troncature.
 
-Le journal est enregistré dans PostgreSQL. L’auditeur y accède par identifiant et par workspace. Le journal ne contient ni question, ni réponse en clair, ni texte de chunk. Il est disponible pour les nouvelles requêtes avec l’historique PostgreSQL activé. L’ancrage Fabric de ce journal est une étape distincte de l’ancrage des attestations documentaires.
+Le journal est enregistré dans PostgreSQL. L’auditeur y accède par identifiant et par workspace. Le journal ne contient ni question, ni réponse en clair, ni texte de chunk. Il est disponible pour les nouvelles requêtes avec l’historique PostgreSQL activé. L’ancrage Fabric du journal est distinct de celui des attestations documentaires.
+
+### Ancrer le journal dans Fabric
+
+Si la définition `audit_registry` initiale (séquence 1) est déjà déployée, effectuer la mise à niveau ci-dessous sans recréer le canal. Sur un canal qui n'a encore aucun `audit_registry`, utiliser la commande de premier déploiement de ce guide avec le code actuel.
+
+```bash
+(
+  cd fabric/fabric-samples/test-network &&
+  ./network.sh deployCC -ccn audit_registry \
+    -ccp ../../../blockchain/chaincodes/audit_registry -ccl go \
+    -c chainrag-channel -ccv 2.0 -ccs 2
+)
+```
+
+Redémarrer la passerelle et le backend. Dans **Audit → Query audit log → Find query**, charger le journal par son **Query ID** et cliquer sur **Anchor query log in Fabric**. Rechercher à nouveau le même ID pour voir **Matches Fabric anchor** et l’ID de transaction. Fabric conserve l’empreinte, l’identifiant de requête, le workspace et la transaction. PostgreSQL conserve le journal. Si le journal change ensuite, l’interface affiche **Does not match Fabric anchor** et l’empreinte d’origine reste inscrite. La comparaison atteste l’état du journal à l’ancrage, qui dépend du backend et de la passerelle autorisés.

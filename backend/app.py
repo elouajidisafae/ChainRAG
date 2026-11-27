@@ -174,6 +174,10 @@ class ChatResponse(BaseModel):
     query_id: UUID | None = None
 
 
+class QueryLogAnchorRequest(BaseModel):
+    expected_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class AuditAnchorRequest(BaseModel):
     attestation: dict
     signature: str = Field(min_length=88, max_length=88)
@@ -912,6 +916,22 @@ def create_app() -> FastAPI:
             raise HTTPException(502, "Could not record the rejection in Fabric.") from exc
         return {"doc_id": doc_id, "version": version, "status": "REJECTED"}
 
+    def query_anchor_state(response: httpx.Response, workspace_id: str, query_id: UUID, digest: str) -> dict:
+        if response.status_code == 404:
+            return {"status": "NOT_ANCHORED", "log_sha256": digest}
+        anchor = response.raise_for_status().json()
+        if (
+            not isinstance(anchor, dict) or anchor.get("workspace_id") != workspace_id
+            or anchor.get("query_id") != str(query_id)
+            or not isinstance(anchor.get("tx_id"), str) or not anchor["tx_id"]
+            or not isinstance(anchor.get("log_sha256"), str)
+        ):
+            raise ValueError("Invalid Fabric query anchor.")
+        return {
+            "status": "VERIFIED" if anchor["log_sha256"] == digest else "MISMATCH",
+            "log_sha256": digest, "anchored_sha256": anchor["log_sha256"], "tx_id": anchor["tx_id"],
+        }
+
     @app.get("/workspaces/{workspace_id}/audit/queries/{query_id}")
     def get_query_audit(workspace_id: str, query_id: UUID, user_id: str = Depends(require_user)):
         if history is None:
@@ -919,12 +939,43 @@ def create_app() -> FastAPI:
         try:
             with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
                 require_document_role(gateway, workspace_id, user_id, "Auditor")
+                evidence = history.get_query_audit(workspace_id, query_id)
+                if evidence is None:
+                    raise HTTPException(404, "No audit record was found for this query.")
+                digest = sha256_hex(canonical_bytes(evidence))
+                try:
+                    response = gateway.get(f"/fabric/audit/queries/{query_id}/anchor")
+                    anchor = query_anchor_state(response, workspace_id, query_id, digest)
+                except (httpx.HTTPError, ValueError):
+                    anchor = {"status": "UNAVAILABLE", "log_sha256": digest}
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not verify the Auditor role in Fabric.") from exc
-        evidence = history.get_query_audit(workspace_id, query_id)
-        if evidence is None:
-            raise HTTPException(404, "No audit record was found for this query.")
-        return evidence
+        return {**evidence, "fabric_anchor": anchor}
+
+    @app.post("/workspaces/{workspace_id}/audit/queries/{query_id}/anchor")
+    def anchor_query_audit(
+        workspace_id: str, query_id: UUID, request: QueryLogAnchorRequest, user_id: str = Depends(require_user),
+    ):
+        if history is None:
+            raise HTTPException(403, "Audit requires an authenticated account.")
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=65) as gateway:
+                require_document_role(gateway, workspace_id, user_id, "Auditor")
+                evidence = history.get_query_audit(workspace_id, query_id)
+                if evidence is None:
+                    raise HTTPException(404, "No audit record was found for this query.")
+                digest = sha256_hex(canonical_bytes(evidence))
+                if request.expected_sha256 != digest:
+                    raise HTTPException(409, "The audit log changed. Reload it before anchoring.")
+                response = gateway.post(f"/fabric/audit/queries/{query_id}/anchor", json={
+                    "workspace_id": workspace_id, "log_sha256": digest, "auditor_id": user_id,
+                })
+                anchor = query_anchor_state(response, workspace_id, query_id, digest)
+                if anchor["status"] not in {"VERIFIED", "MISMATCH"}:
+                    raise ValueError("Fabric query anchor unavailable.")
+                return anchor
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Fabric did not confirm the query audit anchor.") from exc
 
     @app.post("/workspaces/{workspace_id}/chat", response_model=ChatResponse)
     def chat(workspace_id: str, request: ChatRequest, user_id: str = Depends(require_user)) -> ChatResponse:

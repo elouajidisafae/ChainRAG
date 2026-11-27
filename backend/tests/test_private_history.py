@@ -39,6 +39,7 @@ def test_private_history_on_postgresql(monkeypatch):
     doc_status = "APPROVED"
     model_calls = []
     workspaces = []
+    query_anchors = {}
     members = [{"workspace_id": "WS_MANAGED", "user_id": alice, "role": "Workspace Manager", "status": "ACTIVE"}]
 
     def answer(question, *, workspace_id, user_id):
@@ -75,6 +76,17 @@ def test_private_history_on_postgresql(monkeypatch):
                 return httpx.Response(200, json=[{"workspace_id": "WS_TEST", "name": "Finance", "role": "Auditor"}])
             assert user == bob
             return httpx.Response(200, json=[])
+        if request.url.path.startswith("/fabric/audit/queries/"):
+            query_id = request.url.path.split("/")[-2]
+            if request.method == "POST":
+                payload = json.loads(request.content)
+                assert payload["auditor_id"] == auditor
+                query_anchors.setdefault(query_id, {
+                    "query_id": query_id, "workspace_id": payload["workspace_id"],
+                    "log_sha256": payload["log_sha256"], "tx_id": "original-query-tx",
+                })
+            anchor = query_anchors.get(query_id)
+            return httpx.Response(200, json=anchor) if anchor else httpx.Response(404)
         if request.url.path.endswith("/permissions/check"):
             return httpx.Response(200, json={"allowed": request.url.params["user_id"] in access})
         assert request.url.path == "/fabric/documents/DOC_HISTORY"
@@ -160,6 +172,18 @@ def test_private_history_on_postgresql(monkeypatch):
         assert journal.json()["query_id"] == query_id
         assert journal.json()["cited_sources"][0]["chunk_id"] == "chunk"
         assert "Private" not in journal.text and "Alice's question" not in journal.text
+        assert journal.json()["fabric_anchor"]["status"] == "NOT_ANCHORED"
+        request = {"expected_sha256": journal.json()["fabric_anchor"]["log_sha256"]}
+        assert first.post(f"{audit_path}/anchor", json=request).status_code == 403
+        receipt = added_user.post(f"{audit_path}/anchor", json=request).json()
+        assert receipt["status"] == "VERIFIED" and receipt["tx_id"] == "original-query-tx"
+        assert added_user.get(audit_path).json()["fabric_anchor"] == receipt
+        with store.connect() as db:
+            db.execute("UPDATE rag_query_audit SET evidence = evidence - 'cited_sources' WHERE query_id = %s", (query_id,))
+        altered = added_user.get(audit_path).json()["fabric_anchor"]
+        assert altered["status"] == "MISMATCH" and altered["tx_id"] == receipt["tx_id"]
+        assert added_user.post(f"{audit_path}/anchor", json=request).status_code == 409
+        assert added_user.post(f"{audit_path}/anchor", json={"expected_sha256": altered["log_sha256"]}).json() == altered
         assert added_user.get(audit_path.replace("WS_TEST", "WS_OTHER")).status_code == 403
         detail = f"{history_path}/{conversation_id}"
         assert [item["id"] for item in first.get(history_path).json()] == [conversation_id]

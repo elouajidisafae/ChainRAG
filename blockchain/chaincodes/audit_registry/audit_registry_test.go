@@ -68,3 +68,33 @@ func TestAnchorIsScopedAndImmutable(t *testing.T) {
 		t.Fatal("changed audit scope accepted")
 	}
 }
+
+func TestQueryAnchorCannotBeOverwritten(t *testing.T) {
+	contract := &AuditRegistry{}
+	stub := shimtest.NewMockStub("audit_registry", nil)
+	ctx := &contractapi.TransactionContext{}
+	wrapper := &registryStub{ChaincodeStubInterface: stub, role: "End User"}
+	ctx.SetStub(wrapper)
+	ctx.SetClientIdentity(client{})
+	id := "7ff4d494-8e56-418e-8edf-b2cd7cb63bf9"
+	digest := strings.Repeat("a", 64)
+	if _, err := contract.AnchorQueryLog(ctx, id, "WS1", digest, "reader"); err == nil {
+		t.Fatal("an End User cannot anchor a query")
+	}
+	wrapper.role = "Auditor"
+	stub.MockTransactionStart("original")
+	anchor, err := contract.AnchorQueryLog(ctx, id, "WS1", digest, "auditor")
+	stub.MockTransactionEnd("original")
+	if err != nil || anchor.TxID != "original" {
+		t.Fatalf("first anchor: %v %v", anchor, err)
+	}
+	for _, args := range [][2]string{{"WS1", strings.Repeat("b", 64)}, {"WS2", digest}} {
+		if _, err := contract.AnchorQueryLog(ctx, id, args[0], args[1], "auditor"); err == nil {
+			t.Fatal("existing query anchor was overwritten")
+		}
+	}
+	retry, err := contract.AnchorQueryLog(ctx, id, "WS1", digest, "auditor")
+	if err != nil || retry.TxID != anchor.TxID {
+		t.Fatalf("retry changed the transaction: %v %v", retry, err)
+	}
+}
