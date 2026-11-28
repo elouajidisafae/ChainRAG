@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import { AdminWorkspaceAccess } from './AdminWorkspaceAccess';
 import { Layers3, LoaderCircle, Plus } from 'lucide-react';
 
 type WorkspaceRecord = { workspace_id: string; name: string; owner_id: string; is_active: boolean };
@@ -22,6 +23,8 @@ export function AdminWorkspaces({ onBusy, onCreated }: {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [pending, setPending] = useState(false);
+  const [access, setAccess] = useState<WorkspaceRecord>();
+  const [alerts, setAlerts] = useState<{ workspace_id: string; affected_versions: number; oldest_unresolved: string }[]>();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -37,6 +40,16 @@ export function AdminWorkspaces({ onBusy, onCreated }: {
       .catch((failure: Error) => {
         if (!controller.signal.aborted) setError(failure.message);
       });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/admin/report-alerts', { signal: controller.signal }).then(response => {
+      if (!response.ok) throw new Error('Alert lookup failed.');
+      return response.json();
+    }).then(items => { if (!controller.signal.aborted) setAlerts(items); })
+      .catch(() => { if (!controller.signal.aborted) setAlerts(undefined); });
     return () => controller.abort();
   }, []);
 
@@ -79,6 +92,14 @@ export function AdminWorkspaces({ onBusy, onCreated }: {
           <div><dt>Active workspaces</dt><dd>{directory.workspaces.filter(item => item.is_active).length}</dd></div>
           <div><dt>Active accounts</dt><dd>{directory.accounts.length}</dd></div>
         </dl>
+        {alerts && alerts.length > 0 && <section className="upload-card" aria-labelledby="escalated-alerts">
+          <h2 id="escalated-alerts">Escalated report alerts</h2>
+          <ul className="document-rows">{alerts.map(item => <li key={item.workspace_id} className="document-row">
+            <strong>{directory.workspaces.find(space => space.workspace_id === item.workspace_id)?.name ?? item.workspace_id}</strong>
+            <span>{item.affected_versions} affected versions</span>
+            <span className="table-status table-status-pending">Pending since {new Date(item.oldest_unresolved).toLocaleDateString('en-GB')}</span>
+          </li>)}</ul>
+        </section>}
         <section className="upload-card" aria-labelledby="create-workspace">
           <h2 id="create-workspace">Create a workspace</h2>
           <form className="upload-form review-form" onSubmit={create}>
@@ -102,10 +123,17 @@ export function AdminWorkspaces({ onBusy, onCreated }: {
                 <div><strong>{workspace.name}</strong><p className="source-meta">{workspace.workspace_id}</p></div>
                 <span>Manager: {workspace.owner_id}</span>
                 <span className="document-status">{workspace.is_active ? 'Active' : 'Inactive'}</span>
+                {workspace.is_active && <button className="outline-button" onClick={() => setAccess(workspace)}>Manage access</button>}
               </li>)}
             </ul>}
         </section>
       </>}
+      {access && <AdminWorkspaceAccess workspace={access.workspace_id} name={access.name} onBusy={onBusy}
+        onClose={() => setAccess(undefined)} onChanged={nextOwner => {
+          if (nextOwner) setDirectory(previous => previous && { ...previous, workspaces: previous.workspaces.map(item =>
+            item.workspace_id === access.workspace_id ? { ...item, owner_id: nextOwner } : item) });
+          onCreated();
+        }} />}
     </div>
   </main>;
 }

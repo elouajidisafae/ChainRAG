@@ -1,3 +1,4 @@
+from typing import Literal
 import hmac
 import os
 from uuid import UUID
@@ -327,3 +328,17 @@ def anchor_query_log(query_id: UUID, req: QueryAnchorPayload):
         return fabric_client.fabric_anchor_query_log(str(query_id), req.workspace_id, req.log_sha256, req.auditor_id)
     except Exception as exc:
         raise HTTPException(502, "Fabric could not confirm the query anchor.") from exc
+
+
+class WorkspaceAccessChange(BaseModel):
+    user_id: str = Field(min_length=1, max_length=128)
+    role: Literal["Workspace Manager", "Auditor"]
+    active: bool = True
+
+
+@app.put("/fabric/admin/workspaces/{workspace_id}/access")
+def manage_workspace_access(workspace_id: str, req: WorkspaceAccessChange):
+    try:
+        return fabric_client.fabric_manage_workspace_access(workspace_id, req.user_id, req.role, req.active)
+    except Exception as exc:
+        raise HTTPException(409, "Fabric rejected the workspace assignment.") from exc

@@ -55,6 +55,11 @@ def test_private_history_on_postgresql(monkeypatch):
         if request.url.path == "/fabric/workspaces" and request.method == "POST":
             workspaces.append({**json.loads(request.content), "is_active": True})
             return httpx.Response(200, json={"status": "OK"})
+        if request.url.path == "/fabric/admin/workspaces/WS_MANAGED/access":
+            assert json.loads(request.content) == {"user_id": auditor, "role": "Auditor", "active": True}
+            members.append({"workspace_id": "WS_MANAGED", "user_id": auditor, "role": "Auditor",
+                            "status": "ACTIVE", "assigned_at": "2026-11-27T00:00:00Z"})
+            return httpx.Response(200, json={"status": "OK"})
         if request.url.path == "/fabric/workspaces/WS_MANAGED/members":
             if request.method == "GET":
                 return httpx.Response(200, json={"owner_id": alice, "members": members})
@@ -240,6 +245,32 @@ def test_private_history_on_postgresql(monkeypatch):
             {"label": "S1", "doc_id": "DOC_HISTORY", "version": 1, "chunk_id": "chunk"},
         ]
         assert "Private" not in reports.text and "Follow-up" not in reports.text and alice not in reports.text
+
+        admin_access = "/admin/workspaces/WS_MANAGED/access"
+        change = {"user_id": auditor, "role": "Auditor", "active": True}
+        assert first.put(admin_access, json=change).status_code == 403
+        assert administrator.put(admin_access, json=change).status_code == 200
+        assert administrator.get(admin_access).json()["auditors"][0]["user_id"] == auditor
+        assert auditor not in first.get(member_path).json()["available_accounts"]
+        assert all(item["role"] in {"End User", "Document Manager"} for item in first.get(member_path).json()["members"])
+
+        alerts_path = "/workspaces/WS_TEST/report-alerts"
+        assert added_user.get(alerts_path).json() == []
+        for _ in range(2):
+            extra_query = first.post(chat_path, json={"question": "Another question"}).json()["query_id"]
+            assert first.post(f"{chat_path}/queries/{extra_query}/report", json=reason).status_code == 200
+        alerts = added_user.get(alerts_path).json()
+        assert len(alerts) == 1 and alerts[0]["report_count"] == 3
+        assert first.get(alerts_path).status_code == 403
+        with store.connect() as db:
+            db.execute("UPDATE answer_reports SET reported_at = now() - interval '3 days' WHERE query_id = %s", (recent_query,))
+        assert administrator.get("/admin/report-alerts").json()[0]["workspace_id"] == "WS_TEST"
+        status_path = f"{reports_endpoint}/{recent_query}"
+        assert first.patch(status_path, json={"status": "UNDER_REVIEW"}).status_code == 403
+        assert added_user.patch(status_path, json={"status": "RESOLVED"}).status_code == 409
+        assert added_user.patch(status_path, json={"status": "UNDER_REVIEW", "note": "Checking version"}).status_code == 200
+        assert added_user.patch(status_path, json={"status": "RESOLVED", "note": "Checked"}).status_code == 200
+        assert administrator.get("/admin/report-alerts").json() == []
 
         doc_status = "REVOKED"
         hidden = first.get(detail).json()["turns"][0]["answer"]

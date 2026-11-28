@@ -202,7 +202,7 @@ func (s *SmartContract) checkManagedMember(ctx contractapi.TransactionContextInt
 		if err != nil {
 			return err
 		}
-		if member == nil || (member.Role != "Document Manager" && member.Role != "End User") {
+		if member == nil || (member.Status == "ACTIVE" && member.Role != "Document Manager" && member.Role != "End User") {
 			return fmt.Errorf("ce membre ne peut pas etre modifie via cette transaction")
 		}
 	}

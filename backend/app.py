@@ -135,6 +135,7 @@ class WorkspaceMember(BaseModel):
 
 
 class WorkspaceMembersList(BaseModel):
+    owner_id: str
     members: list[WorkspaceMember]
     available_accounts: list[str]
 
@@ -182,6 +183,16 @@ class ChatResponse(BaseModel):
     sources: list[ChatSource]
     conversation_id: UUID | None = None
     query_id: UUID | None = None
+
+
+class WorkspaceAssignmentRequest(MemberAccountRequest):
+    role: Literal["Workspace Manager", "Auditor"]
+    active: bool = True
+
+
+class ReportReviewRequest(BaseModel):
+    status: Literal["UNDER_REVIEW", "RESOLVED"]
+    note: str = Field(default="", max_length=1000)
 
 
 class AnswerReportRequest(BaseModel):
@@ -437,6 +448,55 @@ def create_app() -> FastAPI:
         record_activity(actor, None, "workspace_created", f"{name} ({request.owner_id})", "created")
         return AdminWorkspace(workspace_id=workspace_id, name=name, owner_id=request.owner_id, is_active=True)
 
+    @app.get("/admin/workspaces/{workspace_id}/access", dependencies=[Depends(require_system_admin)])
+    def admin_workspace_access(workspace_id: str):
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
+                directory = gateway.get(f"/fabric/workspaces/{quote(workspace_id, safe='')}/members").raise_for_status().json()
+            members = [row for row in directory["members"] if row["workspace_id"] == workspace_id]
+            owner = directory["owner_id"]
+            occupied = {row["user_id"] for row in members if row["status"] == "ACTIVE"}
+            return {
+                "owner_id": owner,
+                "auditors": [row for row in members if row["role"] == "Auditor"],
+                "available_accounts": [user for user in history.account_ids() if user != owner and user not in occupied],
+            }
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(502, "Could not load workspace access.") from exc
+
+    @app.put("/admin/workspaces/{workspace_id}/access", dependencies=[Depends(require_system_admin)])
+    def change_workspace_access(workspace_id: str, request: WorkspaceAssignmentRequest, actor: str = Depends(require_user)):
+        if request.active and request.user_id not in history.account_ids():
+            raise HTTPException(422, "Choose an active application account.")
+        if not request.active and request.role != "Auditor":
+            raise HTTPException(422, "Replace the workspace manager by nominating a new account.")
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
+                result = gateway.put(f"/fabric/admin/workspaces/{quote(workspace_id, safe='')}/access", json=request.model_dump())
+                if result.status_code == 409:
+                    raise HTTPException(409, "Fabric rejected the workspace assignment.")
+                result.raise_for_status()
+                if result.json().get("status") != "OK":
+                    raise HTTPException(502, "Fabric did not confirm the assignment.")
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Could not change workspace access.") from exc
+        record_activity(actor, None, "workspace_access_changed", f"{workspace_id} · {request.user_id}", request.role if request.active else "revoked")
+        return {"status": "ACTIVE" if request.active else "REVOKED"}
+
+    @app.get("/admin/report-alerts", dependencies=[Depends(require_system_admin)])
+    def escalated_report_alerts():
+        groups = {}
+        for item in history.report_alerts():
+            if not item["escalated"]:
+                continue
+            group = groups.setdefault(item["workspace_id"], {
+                "workspace_id": item["workspace_id"], "affected_versions": 0,
+                "oldest_unresolved": item["oldest_unresolved"], "status": "ESCALATED",
+            })
+            group["affected_versions"] += 1
+            group["oldest_unresolved"] = min(group["oldest_unresolved"], item["oldest_unresolved"])
+        return list(groups.values())
+
     def check_chat_access(workspace_id: str, user_id: str):
         try:
             with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
@@ -610,10 +670,14 @@ def create_app() -> FastAPI:
                     and entry["role"] in {"Document Manager", "End User"},
                 )
                 for entry in directory["members"] if entry["workspace_id"] == workspace_id
+                and entry["role"] in {"Document Manager", "End User"}
             ]
-            protected = {owner, user_id} | {member.user_id for member in members if not member.can_manage}
+            protected = {owner, user_id} | {
+                entry["user_id"] for entry in directory["members"]
+                if entry["status"] == "ACTIVE" and entry["role"] not in {"Document Manager", "End User"}
+            }
             return WorkspaceMembersList(
-                members=members, available_accounts=[account for account in history.account_ids() if account not in protected],
+                owner_id=owner, members=members, available_accounts=[account for account in history.account_ids() if account not in protected],
             )
         except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
             raise HTTPException(502, "Could not load workspace members from Fabric.") from exc
@@ -1052,7 +1116,10 @@ def create_app() -> FastAPI:
         return {"status": outcome}
 
     @app.get("/workspaces/{workspace_id}/answer-reports")
-    def list_answer_reports(workspace_id: str, user_id: str = Depends(require_user)):
+    def list_answer_reports(
+        workspace_id: str, doc_id: str | None = None, version: str | None = None,
+        user_id: str = Depends(require_user),
+    ):
         if history is None:
             raise HTTPException(403, "Reporting requires an authenticated account.")
         try:
@@ -1065,8 +1132,35 @@ def create_app() -> FastAPI:
                 {key: source[key] for key in ("label", "doc_id", "version", "chunk_id")}
                 for source in (row["sources"] or [])
             ]}
-            for row in history.list_answer_reports(workspace_id)
+            for row in history.list_answer_reports(workspace_id, doc_id, version)
         ]
+
+    @app.patch("/workspaces/{workspace_id}/answer-reports/{query_id}")
+    def review_answer_report(
+        workspace_id: str, query_id: UUID, request: ReportReviewRequest, user_id: str = Depends(require_user),
+    ):
+        if history is None:
+            raise HTTPException(403, "Reporting requires an authenticated account.")
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
+                require_document_role(gateway, workspace_id, user_id, "Workspace Manager")
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Could not verify workspace access.") from exc
+        if not history.update_answer_report(workspace_id, query_id, request.status, request.note.strip()):
+            raise HTTPException(409, "Report is missing or its status has changed.")
+        record_activity(user_id, workspace_id, "report_reviewed", str(query_id), request.status)
+        return {"status": request.status}
+
+    @app.get("/workspaces/{workspace_id}/report-alerts")
+    def workspace_report_alerts(workspace_id: str, user_id: str = Depends(require_user)):
+        if history is None:
+            raise HTTPException(403, "Reporting requires an authenticated account.")
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
+                require_document_role(gateway, workspace_id, user_id, "Workspace Manager")
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Could not verify workspace access.") from exc
+        return history.report_alerts(workspace_id)
 
     @app.post("/workspaces/{workspace_id}/chat", response_model=ChatResponse)
     def chat(workspace_id: str, request: ChatRequest, user_id: str = Depends(require_user)) -> ChatResponse:

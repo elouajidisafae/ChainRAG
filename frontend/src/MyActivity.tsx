@@ -16,6 +16,8 @@ const actionLabels: Record<string, string> = {
   query_anchored: 'Query log anchored',
   conversation: 'Conversation updated',
   answer_reported: 'Answer reported',
+  report_reviewed: 'Report reviewed',
+  workspace_access_changed: 'Workspace access changed',
 };
 
 type ActivityData = {

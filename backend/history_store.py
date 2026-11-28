@@ -55,6 +55,9 @@ CREATE TABLE IF NOT EXISTS answer_reports (
     reason text NOT NULL,
     reported_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE answer_reports ADD COLUMN IF NOT EXISTS review_status text NOT NULL DEFAULT 'OPEN';
+ALTER TABLE answer_reports ADD COLUMN IF NOT EXISTS review_note text NOT NULL DEFAULT '';
+ALTER TABLE answer_reports ADD COLUMN IF NOT EXISTS reviewed_at timestamptz;
 CREATE INDEX IF NOT EXISTS answer_reports_by_workspace ON answer_reports (workspace_id, reported_at DESC);
 CREATE TABLE IF NOT EXISTS conversations (
     id uuid PRIMARY KEY,
@@ -291,12 +294,45 @@ class HistoryStore:
             """, (query_id, workspace_id, reason)).fetchone()
             return "reported" if row else "already_reported"
 
-    def list_answer_reports(self, workspace_id: str) -> list[dict]:
+    def list_answer_reports(self, workspace_id: str, doc_id: str | None, version: str | None) -> list[dict]:
         with self.connect() as db:
             return db.execute("""
-                SELECT report.query_id, report.reason, report.reported_at, audit.evidence->'cited_sources' AS sources
+                SELECT report.query_id, report.reason, report.reported_at, report.review_status, report.review_note, report.reviewed_at, audit.evidence->'cited_sources' AS sources
                 FROM answer_reports report JOIN rag_query_audit audit USING (query_id, workspace_id)
-                WHERE report.workspace_id = %s ORDER BY report.reported_at DESC LIMIT 100
+                WHERE report.workspace_id = %s AND (%s::text IS NULL OR EXISTS (
+                    SELECT 1 FROM jsonb_array_elements(COALESCE(audit.evidence->'cited_sources', '[]')) source
+                    WHERE source->>'doc_id' = %s AND source->>'version' = %s
+                ))
+                ORDER BY report.reported_at DESC LIMIT 100
+            """, (workspace_id, doc_id, doc_id, version)).fetchall()
+
+    def update_answer_report(self, workspace_id: str, query_id: UUID, status: str, note: str):
+        with self.connect() as db:
+            return db.execute("""
+                UPDATE answer_reports SET review_status = %s, review_note = %s, reviewed_at = now()
+                WHERE workspace_id = %s AND query_id = %s
+                  AND review_status = CASE WHEN %s = 'UNDER_REVIEW' THEN 'OPEN' ELSE 'UNDER_REVIEW' END
+                RETURNING query_id
+            """, (status, note, workspace_id, query_id, status)).fetchone()
+
+    def report_alerts(self, workspace_id: str | None = None) -> list[dict]:
+        with self.connect() as db:
+            return db.execute("""
+                WITH cited AS (
+                    SELECT DISTINCT r.workspace_id, r.query_id, r.reported_at, r.review_status,
+                        source->>'doc_id' AS doc_id, source->>'version' AS version
+                    FROM answer_reports r JOIN rag_query_audit q USING (query_id, workspace_id)
+                    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(q.evidence->'cited_sources', '[]')) source
+                    WHERE r.reported_at >= now() - interval '7 days' AND r.workspace_id = COALESCE(%s, r.workspace_id)
+                )
+                SELECT workspace_id, doc_id, version, count(*) AS report_count,
+                    count(*) FILTER (WHERE review_status <> 'RESOLVED') AS unresolved_count,
+                    min(reported_at) FILTER (WHERE review_status <> 'RESOLVED') AS oldest_unresolved,
+                    min(reported_at) FILTER (WHERE review_status <> 'RESOLVED') < now() - interval '48 hours' AS escalated
+                FROM cited WHERE doc_id IS NOT NULL AND version IS NOT NULL
+                GROUP BY workspace_id, doc_id, version
+                HAVING count(*) >= 3 AND bool_or(review_status <> 'RESOLVED')
+                ORDER BY unresolved_count DESC, workspace_id, doc_id, version
             """, (workspace_id,)).fetchall()
 
     def get_query_audit(self, workspace_id: str, query_id: UUID) -> dict | None:

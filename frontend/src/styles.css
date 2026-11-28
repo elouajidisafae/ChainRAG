@@ -458,3 +458,13 @@ h1, h2, h3, p { margin: 0; }
   .workspace-layout .topbar .workspace-role, .workspace-layout .topbar .workspace-section > .label { display: none; }
   .member-assignment { grid-template-columns: minmax(0, 1fr); }
 }
+
+.audit-access-heading { margin-top: 20px; }
+.report-alert-list { display: grid; gap: 8px; margin: 14px 0; padding: 0; list-style: none; }
+.report-alert-list li {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+  padding: 10px 12px; border-radius: 8px; color: light-dark(#744d09, #f7d38f);
+  background: light-dark(#fdf1db, #392d1d); overflow-wrap: anywhere;
+}
+.report-alert-list li > div { flex: 1; min-width: 140px; }
+.report-alert-list p { margin-top: 3px; font-size: 12px; }

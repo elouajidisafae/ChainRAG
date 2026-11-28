@@ -499,7 +499,7 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
         <header className="topbar"><div className="topbar-title"><ShieldCheck size={18} /><h1>Review</h1></div>{workspaceControl}</header>
         <div className="documents-content">
           <DocumentList key={`review-${workspace}`} workspace={workspace} review userId={session.user_id} revision={documentsRevision} onBusy={setUploading} />
-          <AnswerReports key={`reports-${workspace}`} workspace={workspace} />
+          <AnswerReports key={`reports-${workspace}`} workspace={workspace} onBusy={setUploading} />
         </div>
       </main> : showDocuments ? <main className="main">
         <header className="topbar"><div className="topbar-title"><FileText size={18} /><h1>Documents</h1></div>{workspaceControl}</header>

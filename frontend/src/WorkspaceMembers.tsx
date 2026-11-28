@@ -4,7 +4,7 @@ import { LoaderCircle, UserPlus, Users } from 'lucide-react';
 
 type Role = 'Document Manager' | 'End User';
 type Member = { user_id: string; role: string; status: string; can_manage: boolean };
-type Directory = { members: Member[]; available_accounts: string[] };
+type Directory = { owner_id: string; members: Member[]; available_accounts: string[] };
 
 function memberError(status: number) {
   if (status === 401) return 'Your session has expired. Reload the page to sign in again.';
@@ -88,7 +88,7 @@ export function WorkspaceMembers({ workspace, workspaceControl, onBusy }: {
       {!directory && !error && <p className="waiting" role="status"><LoaderCircle size={16} /> Loading members…</p>}
       {directory && <>
         <section className="upload-card" aria-labelledby="assign-member">
-          <div className="upload-heading"><div><h2 id="assign-member">Assign a workspace role</h2></div></div>
+          <div className="upload-heading"><div><h2 id="assign-member">Assign a workspace role</h2><p>Workspace manager: {directory.owner_id}</p></div></div>
           <form className="upload-form review-form member-assignment" onSubmit={assign}>
             <label>Account<select id="member-account" className="workspace-select" required value={account} disabled={pending}
               onChange={(event) => setAccount(event.target.value)}>
@@ -122,6 +122,13 @@ export function WorkspaceMembers({ workspace, workspaceControl, onBusy }: {
                 {member.status === 'ACTIVE' ? 'Active' : 'Access removed'}
               </span></td>
               <td className="table-action">
+              {member.can_manage && member.status === 'ACTIVE' && <>
+                <button className="outline-button" disabled={pending} onClick={() => {
+                  setAccount(member.user_id);
+                  setRole(member.role === 'Document Manager' ? 'Document Manager' : 'End User');
+                  document.getElementById('member-role')?.focus();
+                }}>Change role</button>
+              </>}
               {member.can_manage && member.status === 'ACTIVE' && (
                 confirmation === member.user_id ? <div className="review-actions">
                   <button className="outline-button revoke-action" disabled={pending}
