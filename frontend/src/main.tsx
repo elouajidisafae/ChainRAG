@@ -395,8 +395,37 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
     : turns.at(-1);
   const sources = sourceTurn?.answer?.sources ?? [];
 
+  const fullWorkspacePage = showDocuments || showReview || showMembers;
+  const workspaceControl = <div className="workspace-section">
+      <label className="label" htmlFor={session.history_enabled && viewWorkspaces.length > 1 ? 'workspace-select' : undefined}>Workspace</label>
+      {session.history_enabled ? (
+        <>
+          {singleWorkspace && <div className="workspace-current"><Layers3 size={16} /><strong>{singleWorkspace.name}</strong></div>}
+          {viewWorkspaces.length > 1 && <select id="workspace-select" className="workspace-select" value={workspace}
+            disabled={pending || uploading || workspacesLoading}
+            onChange={(event) => chooseWorkspace(event.target.value)}>
+            <option value="" disabled>Choose a workspace</option>
+            {viewWorkspaces.map((item) => <option key={item.workspace_id} value={item.workspace_id}>{item.name}</option>)}
+          </select>}
+          {activeWorkspace && <p className="workspace-role">{activeWorkspace.role}</p>}
+          {workspaceError && <p className="error history-error" role="alert">{workspaceError}</p>}
+        </>
+      ) : editingWorkspace ? (
+        <form className="workspace-form" onSubmit={changeWorkspace}>
+          <input aria-label="Workspace ID" value={workspaceDraft} onChange={(event) => setWorkspaceDraft(event.target.value)} autoFocus maxLength={100} />
+          <button type="submit" className="small-action" disabled={!workspaceDraft.trim() || pending}>Apply</button>
+          <button type="button" className="icon-button" aria-label="Cancel workspace change" onClick={() => setEditingWorkspace(false)}><X size={16} /></button>
+        </form>
+      ) : (
+        <button className="workspace-button" disabled={pending} onClick={() => { setWorkspaceDraft(workspace || defaultWorkspace); setEditingWorkspace(true); }}>
+          <Layers3 size={17} /><span>{workspace || 'Choose a workspace'}</span><ArrowUpRight size={14} />
+        </button>
+      )}
+    </div>;
+
+
   return (
-    <div className={`shell ${showSources ? '' : 'sources-closed'} ${showAdmin ? 'admin-layout' : ''} ${showActivity ? 'activity-layout' : ''}`}>
+    <div className={`shell ${showSources ? '' : 'sources-closed'} ${showAdmin ? 'admin-layout' : ''} ${showActivity ? 'activity-layout' : ''} ${fullWorkspacePage ? 'workspace-layout' : ''}`}>
       <header className="app-header">
         <div className="brand"><span className="brand-icon"><Link2 size={21} /></span><span>Chain<span className="accent">RAG</span></span></div>
         <nav className="primary-nav" aria-label="Main navigation">
@@ -427,7 +456,7 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
           </>}
         </div>
       </header>
-      {showActivity ? null : showAdmin ? <aside className="sidebar admin-sidebar">
+      {showActivity || fullWorkspacePage ? null : showAdmin ? <aside className="sidebar admin-sidebar">
         <nav className="admin-nav" aria-label="Administration pages">
           <button className="outline-button" disabled={uploading} aria-current={adminPage === 'workspaces' ? 'page' : undefined}
             onClick={() => setAdminPage('workspaces')}>Workspaces</button>
@@ -437,32 +466,7 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
             onClick={() => setAdminPage('maintenance')}>Maintenance</button>
         </nav>
       </aside> : <aside className="sidebar" aria-label="Page controls">
-        <div className="workspace-section">
-          <label className="label" htmlFor={session.history_enabled && viewWorkspaces.length > 1 ? 'workspace-select' : undefined}>Workspace</label>
-          {session.history_enabled ? (
-            <>
-              {singleWorkspace && <div className="workspace-current"><Layers3 size={16} /><strong>{singleWorkspace.name}</strong></div>}
-              {viewWorkspaces.length > 1 && <select id="workspace-select" className="workspace-select" value={workspace}
-                disabled={pending || uploading || workspacesLoading}
-                onChange={(event) => chooseWorkspace(event.target.value)}>
-                <option value="" disabled>Choose a workspace</option>
-                {viewWorkspaces.map((item) => <option key={item.workspace_id} value={item.workspace_id}>{item.name}</option>)}
-              </select>}
-              {activeWorkspace && <p className="workspace-role">{activeWorkspace.role}</p>}
-              {workspaceError && <p className="error history-error" role="alert">{workspaceError}</p>}
-            </>
-          ) : editingWorkspace ? (
-            <form className="workspace-form" onSubmit={changeWorkspace}>
-              <input aria-label="Workspace ID" value={workspaceDraft} onChange={(event) => setWorkspaceDraft(event.target.value)} autoFocus maxLength={100} />
-              <button type="submit" className="small-action" disabled={!workspaceDraft.trim() || pending}>Apply</button>
-              <button type="button" className="icon-button" aria-label="Cancel workspace change" onClick={() => setEditingWorkspace(false)}><X size={16} /></button>
-            </form>
-          ) : (
-            <button className="workspace-button" disabled={pending} onClick={() => { setWorkspaceDraft(workspace || defaultWorkspace); setEditingWorkspace(true); }}>
-              <Layers3 size={17} /><span>{workspace || 'Choose a workspace'}</span><ArrowUpRight size={14} />
-            </button>
-          )}
-        </div>
+        {workspaceControl}
         {showChat && workspace && <button className="new-chat" disabled={pending || uploading} onClick={() => openChat(null)}><Plus size={18} /> New chat</button>}
         {showChat && workspaceChats.length > 0 && (
           <nav className="chat-history" aria-label="Conversations">
@@ -483,7 +487,7 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
       {showActivity ? <MyActivity onOpenConversation={resumeConversation} initialWorkspace={availableWorkspaces.some(item => item.workspace_id === workspaceSelection) ? workspaceSelection : ''} />
         : showAdmin ? (adminPage === 'maintenance' ? <AdminMaintenance /> : adminPage === 'users' ? <AdminUsers onBusy={setUploading} />
         : <AdminWorkspaces onBusy={setUploading} onCreated={() => setWorkspacesRevision((value) => value + 1)} />) : !workspace || !view ? <main className="main">
-        <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>{showChat ? 'Document chat' : showDocuments ? 'Documents' : showMembers ? 'Members' : showAudit ? 'Audit' : showReview ? 'Review' : 'Workspaces'}</h1></div></header>
+        <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>{showChat ? 'Document chat' : showDocuments ? 'Documents' : showMembers ? 'Members' : showAudit ? 'Audit' : showReview ? 'Review' : 'Workspaces'}</h1></div>{fullWorkspacePage && workspaceControl}</header>
         <section className="workspace-empty" aria-live="polite">
           <span className="source-icon"><Layers3 size={23} /></span>
           {workspacesLoading ? <h2>Loading workspaces…</h2> : workspaceError ? <h2>Workspaces unavailable</h2>
@@ -491,20 +495,20 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
             : <><h2>No workspaces available</h2><p>You have no active workspace memberships.</p></>}
         </section>
       </main> : showAudit ? <DocumentAudit key={workspace} workspace={workspace} onBusy={setUploading} /> : showMembers ? <WorkspaceMembers key={workspace} workspace={workspace}
-        workspaceName={activeWorkspace?.name ?? workspace} onBusy={setUploading} /> : showReview ? <main className="main">
-        <header className="topbar"><div className="topbar-title"><ShieldCheck size={18} /><h1>Review</h1></div></header>
+        workspaceControl={workspaceControl} onBusy={setUploading} /> : showReview ? <main className="main">
+        <header className="topbar"><div className="topbar-title"><ShieldCheck size={18} /><h1>Review</h1></div>{workspaceControl}</header>
         <div className="documents-content">
-          <DocumentList key={workspace} workspace={workspace} review userId={session.user_id} revision={documentsRevision} onBusy={setUploading} />
-          <AnswerReports key={workspace} workspace={workspace} />
+          <DocumentList key={`review-${workspace}`} workspace={workspace} review userId={session.user_id} revision={documentsRevision} onBusy={setUploading} />
+          <AnswerReports key={`reports-${workspace}`} workspace={workspace} />
         </div>
       </main> : showDocuments ? <main className="main">
-        <header className="topbar"><div className="topbar-title"><FileText size={18} /><h1>Documents</h1></div></header>
+        <header className="topbar"><div className="topbar-title"><FileText size={18} /><h1>Documents</h1></div>{workspaceControl}</header>
         <div className="documents-content">
           {canUpload && <button className="upload-submit" disabled={uploading}
             aria-expanded={uploadFormOpen} onClick={() => setUploadFormOpen(!uploadFormOpen)}>
             <Plus size={17} /> {uploadFormOpen ? 'Close upload' : 'New upload'}
           </button>}
-          {canUpload && uploadFormOpen && <Documents key={workspace} workspace={workspace} workspaceName={activeWorkspace?.name ?? workspace}
+          {canUpload && uploadFormOpen && <Documents key={`upload-${workspace}`} workspace={workspace} workspaceName={activeWorkspace?.name ?? workspace}
             onUploading={setUploading} onUploaded={() => setDocumentsRevision((value) => value + 1)} />}
           <DocumentList key={`list-${workspace}`} workspace={workspace} canUploadVersion={canUpload} canRevoke={activeWorkspace?.role === 'Workspace Manager'} revision={documentsRevision} onBusy={setUploading} />
         </div>

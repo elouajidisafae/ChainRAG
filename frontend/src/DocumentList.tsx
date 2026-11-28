@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Download, FileText, LoaderCircle } from 'lucide-react';
+import { WorkspaceDialog } from './WorkspaceDialog';
 import { Documents } from './Documents';
 
 type DocumentRecord = {
@@ -35,6 +36,10 @@ const scanLabels: Record<string, string> = {
   SUSPICIOUS: 'Suspicious',
   CRITICAL: 'Critical',
 };
+
+function DocumentStatus({ status, label }: { status: string; label?: string }) {
+  return <span className={`table-status table-status-${status.toLowerCase()}`}>{label ?? statusLabels[status] ?? 'Unknown status'}</span>;
+}
 
 function documentError(status: number) {
   if (status === 401) return 'Your session has expired. Reload the page to sign in again.';
@@ -155,9 +160,7 @@ function VersionHistory({ endpoint, document, revision, workspace, canUploadVers
         <li className="version-row" key={version.version}>
           <div className="version-heading">
             <strong>Version {version.version}</strong>
-            <span className={version.status === 'PENDING' ? 'pending-badge' : 'document-status'}>
-              {version.is_current && version.status === 'APPROVED' ? 'Active in chat' : statusLabels[version.status] ?? 'Unknown status'}
-            </span>
+            <DocumentStatus status={version.status} label={version.is_current && version.status === 'APPROVED' ? 'Active in chat' : undefined} />
           </div>
           <p className="source-meta">{scanLabels[version.scan_verdict ?? ''] ?? 'Scan verdict unavailable'}
             {version.author_id && ` · Submitted by ${version.author_id}`}</p>
@@ -296,41 +299,49 @@ export function DocumentList({ workspace, review = false, userId, revision, canU
       </div>
       {!loading && !error && <dl className="workspace-metrics" aria-label={review ? 'Review statistics' : 'Document statistics'}>
         {review ? <>
-          <div><dt>Awaiting review</dt><dd>{visible.length}</dd></div>
-          <div><dt>Needs another reviewer</dt><dd>{visible.filter(item => item.author_id === userId).length}</dd></div>
+          <div className="metric-pending"><dt>Awaiting review</dt><dd>{visible.length}</dd></div>
+          <div><dt>Needs another reviewer</dt><dd>{visible.filter(item => !item.author_id || item.author_id === userId).length}</dd></div>
         </> : <>
           <div><dt>Listed records</dt><dd>{visible.length}</dd></div>
-          {['PENDING', 'APPROVED', 'REJECTED', 'REVOKED'].map(status => <div key={status}>
+          {['PENDING', 'APPROVED', 'REJECTED', 'REVOKED'].map(status => <div key={status} className={`metric-${status.toLowerCase()}`}>
             <dt>{statusLabels[status]}</dt><dd>{visible.filter(item => item.status === status).length}</dd>
           </div>)}
         </>}
       </dl>}
       {loading && <p className="waiting" role="status"><LoaderCircle size={16} /> Loading documents…</p>}
       {notice && <p className="decision-notice" role="status">{notice}</p>}
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && !selected && <p className="error" role="alert">{error}</p>}
       {!loading && !error && visible.length === 0 && <p className="list-empty">{review ? 'No documents are waiting for review.' : 'No documents in this workspace yet.'}</p>}
-      {!loading && visible.length > 0 && <ul className="document-rows">
-        {visible.map((document) => (
-          <li className="document-row" key={`${document.doc_id}-${document.version}`}>
-            <div><strong>{document.filename ?? document.doc_id}</strong>
-              <p className="source-meta">Version {document.version} · {scanLabels[document.scan_verdict ?? ''] ?? 'Scan verdict unavailable'}</p></div>
-            <span className={document.status === 'PENDING' ? 'pending-badge' : 'document-status'}>
-              {statusLabels[document.status] ?? 'Unknown status'}
-            </span>
-            {review && (document.author_id === userId || !document.author_id
-              ? <span className="document-status">Needs another reviewer</span>
-              : <button className="outline-button" disabled={pending} onClick={() => open(document)}>Review</button>)}
-            {!review && <button className="outline-button" disabled={versionBusy} onClick={() => setViewed(document)}
-              aria-label={`View versions for ${document.filename ?? document.doc_id}`}>Versions</button>}
-          </li>
-        ))}
-      </ul>}
-      {viewed && <VersionHistory key={viewed.doc_id} document={viewed} revision={revision}
-        workspace={workspace} canUploadVersion={canUploadVersion} canRevoke={canRevoke}
-        onBusy={(busy) => { setVersionBusy(busy); onBusy(busy); }}
-        onChanged={() => setReload((value) => value + 1)}
-        endpoint={`${base}/${encodeURIComponent(viewed.doc_id)}/versions`} onClose={() => setViewed(null)} />}
-      {selected && <form className="upload-form review-form" onSubmit={decide}>
+      {!loading && visible.length > 0 && <div className="activity-table-wrap"><table className="activity-table workspace-table">
+        <thead><tr>
+          <th scope="col">Document</th><th scope="col">Version</th><th scope="col">Scan verdict</th>
+          <th scope="col">Submitted by</th><th scope="col">Status</th><th scope="col" className="table-action">Actions</th>
+        </tr></thead>
+        <tbody>{visible.map(document => <tr key={`${document.doc_id}-${document.version}`}>
+          <th scope="row"><strong>{document.filename ?? document.doc_id}</strong>
+            {document.filename && <div className="source-meta"><code>{document.doc_id}</code></div>}</th>
+          <td>{document.version}</td>
+          <td>{document.scan_verdict ? <span className={`table-status table-status-${document.scan_verdict.toLowerCase()}`}>
+            {scanLabels[document.scan_verdict] ?? 'Unknown'}
+          </span> : <span className="source-meta">Unavailable</span>}</td>
+          <td>{document.author_id || '—'}</td>
+          <td><DocumentStatus status={document.status} /></td>
+          <td className="table-action">{review ? (document.author_id === userId || !document.author_id
+            ? <span className="table-status table-status-pending">Needs another reviewer</span>
+            : <button className="outline-button" disabled={pending} onClick={() => open(document)}>Review</button>)
+            : <button className="outline-button" disabled={versionBusy} onClick={() => setViewed(document)}
+              aria-label={`View versions for ${document.filename ?? document.doc_id}`}>Versions</button>}</td>
+        </tr>)}</tbody>
+      </table></div>}
+      {viewed && <WorkspaceDialog label="Version history" busy={versionBusy} onClose={() => setViewed(null)}>
+        <VersionHistory key={viewed.doc_id} document={viewed} revision={revision}
+          workspace={workspace} canUploadVersion={canUploadVersion} canRevoke={canRevoke}
+          onBusy={(busy) => { setVersionBusy(busy); onBusy(busy); }}
+          onChanged={() => setReload((value) => value + 1)}
+          endpoint={`${base}/${encodeURIComponent(viewed.doc_id)}/versions`} onClose={() => setViewed(null)} />
+      </WorkspaceDialog>}
+      {selected && <WorkspaceDialog label="Review document" busy={pending} onClose={() => { setSelected(null); setError(''); }}>
+        <form className="upload-form review-form" onSubmit={decide}>
         <h3>{selected.filename ?? selected.doc_id} · Version {selected.version}</h3>
         <a className="review-download" href={`${base}/${encodeURIComponent(selected.doc_id)}/file${selected.version === '1' ? '' : `?version=${encodeURIComponent(selected.version)}`}`} download><Download size={15} /> Download verified file</a>
         {!selected.filename && <label>Original file name
@@ -339,12 +350,14 @@ export function DocumentList({ workspace, review = false, userId, revision, canU
         </label>}
         <label>Review comment<textarea value={comment} onChange={(event) => setComment(event.target.value)}
           maxLength={1000} rows={3} disabled={pending} /></label>
+        {error && <p className="error" role="alert">{error}</p>}
         <div className="review-actions">
           <button className="upload-submit" value="approve" type="submit" disabled={pending}>{pending ? 'Saving…' : selected.version === '1' ? 'Approve document' : 'Approve and activate'}</button>
-          <button className="outline-button" value="reject" type="submit" disabled={pending}>{selected.version === '1' ? 'Reject document' : 'Reject version'}</button>
+          <button className="outline-button revoke-action" value="reject" type="submit" disabled={pending}>{selected.version === '1' ? 'Reject document' : 'Reject version'}</button>
           <button className="outline-button" type="button" disabled={pending} onClick={() => { setSelected(null); setError(''); }}>Cancel</button>
         </div>
-      </form>}
+        </form>
+      </WorkspaceDialog>}
     </section>
   );
 }

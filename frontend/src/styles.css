@@ -413,3 +413,48 @@ h1, h2, h3, p { margin: 0; }
 .answer-report-form { margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
 .answer-report-form label { display: grid; gap: 6px; }
 .answer-report-form .workspace-select { width: fit-content; max-width: 100%; }
+
+.shell.workspace-layout { grid-template-rows: auto minmax(0, 1fr); }
+.workspace-layout .main { grid-column: 1 / -1; }
+.workspace-layout .topbar .workspace-section {
+  display: flex; align-items: center; gap: 9px; margin: 0; min-width: 0;
+}
+.workspace-layout .topbar .workspace-current { border: 0; padding: 5px 0; }
+.workspace-layout .topbar .workspace-select { width: clamp(145px, 22vw, 290px); }
+.workspace-layout .topbar .workspace-role { white-space: nowrap; }
+.workspace-layout .documents-content {
+  width: min(100%, 1440px); margin-inline: auto; padding: clamp(14px, 2.4vw, 32px);
+  grid-template-columns: minmax(0, 1fr);
+}
+.workspace-layout .documents-content > .upload-card { width: 100%; min-width: 0; padding: clamp(14px, 2vw, 24px); }
+.workspace-table th[scope="row"] { font-weight: 600; color: inherit; }
+.workspace-table td, .workspace-table th { vertical-align: middle; }
+.workspace-table .source-meta { margin-top: 4px; font-weight: 400; }
+.workspace-table .table-action { text-align: right; }
+.table-action > button, .table-action > .review-actions { margin-inline-start: auto; justify-content: flex-end; width: fit-content; }
+.table-status {
+  display: inline-block; padding: 4px 8px; border-radius: 5px; white-space: nowrap;
+  color: light-dark(#435e68, #b2c1cc); background: light-dark(#e6edef, #26323c); font-size: 12px; line-height: 1.35;
+}
+.table-status-approved, .table-status-clean { color: light-dark(#135d49, #96efdc); background: light-dark(#e1f4ea, #153630); }
+.table-status-pending, .table-status-suspicious { color: light-dark(#744d09, #f7d38f); background: light-dark(#fdf1db, #392d1d); }
+.table-status-rejected, .table-status-revoked, .table-status-critical { color: light-dark(#a42f35, #ffada8); background: light-dark(#fce7e7, #41292a); }
+.workspace-metrics .metric-pending dd { color: light-dark(#744d09, #f7d38f); }
+.workspace-metrics .metric-approved dd { color: light-dark(#135d49, #96efdc); }
+.workspace-metrics .metric-rejected dd, .workspace-metrics .metric-revoked dd { color: light-dark(#a42f35, #ffada8); }
+.workspace-dialog {
+  width: min(calc(100% - 24px), 740px); max-height: calc(100dvh - 36px); overflow-y: auto;
+  background: var(--surface); color: inherit; border: 1px solid var(--line); border-radius: 14px;
+  padding: clamp(16px, 3vw, 28px); box-shadow: 0 20px 65px #06151d44;
+}
+.workspace-dialog::backdrop { background: #07131999; }
+.workspace-dialog .version-history, .workspace-dialog > .review-form { margin-top: 0; }
+.workspace-dialog .version-heading h3, .workspace-dialog > .review-form h3 { margin-bottom: 6px; overflow-wrap: anywhere; }
+.member-assignment { display: grid; grid-template-columns: minmax(180px, 2fr) minmax(150px, 1fr) auto; gap: 12px; align-items: end; }
+.member-assignment label { display: grid; gap: 6px; }
+.member-assignment .workspace-select { max-width: none; }
+.member-assignment .upload-submit { margin: 0; align-self: end; min-height: 39px; }
+@media (max-width: 690px) {
+  .workspace-layout .topbar .workspace-role, .workspace-layout .topbar .workspace-section > .label { display: none; }
+  .member-assignment { grid-template-columns: minmax(0, 1fr); }
+}

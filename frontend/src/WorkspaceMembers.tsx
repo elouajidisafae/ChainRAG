@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { LoaderCircle, UserPlus, Users } from 'lucide-react';
 
 type Role = 'Document Manager' | 'End User';
@@ -13,9 +13,9 @@ function memberError(status: number) {
   return 'Could not complete the request. Check the Fabric gateway and try again.';
 }
 
-export function WorkspaceMembers({ workspace, workspaceName, onBusy }: {
+export function WorkspaceMembers({ workspace, workspaceControl, onBusy }: {
   workspace: string;
-  workspaceName: string;
+  workspaceControl: ReactNode;
   onBusy: (busy: boolean) => void;
 }) {
   const [directory, setDirectory] = useState<Directory | null>(null);
@@ -81,25 +81,25 @@ export function WorkspaceMembers({ workspace, workspaceName, onBusy }: {
   }
 
   return <main className="main">
-    <header className="topbar"><div className="topbar-title"><Users size={18} /><h1>Workspace members</h1></div></header>
+    <header className="topbar"><div className="topbar-title"><Users size={18} /><h1>Workspace members</h1></div>{workspaceControl}</header>
     <div className="documents-content">
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p className="decision-notice" role="status">{notice}</p>}
       {!directory && !error && <p className="waiting" role="status"><LoaderCircle size={16} /> Loading members…</p>}
       {directory && <>
         <section className="upload-card" aria-labelledby="assign-member">
-          <div className="upload-heading"><div><h2 id="assign-member">Assign a workspace role</h2><p>{workspaceName}</p></div></div>
-          <form className="upload-form review-form" onSubmit={assign}>
-            <label htmlFor="member-account">Account</label><select id="member-account" className="workspace-select" required value={account} disabled={pending}
+          <div className="upload-heading"><div><h2 id="assign-member">Assign a workspace role</h2></div></div>
+          <form className="upload-form review-form member-assignment" onSubmit={assign}>
+            <label>Account<select id="member-account" className="workspace-select" required value={account} disabled={pending}
               onChange={(event) => setAccount(event.target.value)}>
               <option value="">Select an account</option>
               {directory.available_accounts.map((item) => <option key={item} value={item}>{item}</option>)}
-            </select>
-            <label htmlFor="member-role">Role</label><select id="member-role" className="workspace-select" value={role} disabled={pending}
+            </select></label>
+            <label>Role<select id="member-role" className="workspace-select" value={role} disabled={pending}
               onChange={(event) => setRole(event.target.value as Role)}>
               <option>End User</option>
               <option>Document Manager</option>
-            </select>
+            </select></label>
             <button className="upload-submit" disabled={pending || !account}>
               <UserPlus size={17} /> {pending ? 'Saving…' : 'Assign role'}
             </button>
@@ -107,10 +107,21 @@ export function WorkspaceMembers({ workspace, workspaceName, onBusy }: {
         </section>
         <section className="upload-card document-list" aria-labelledby="membership-list">
           <h2 id="membership-list">Members</h2>
-          <ul className="document-rows">
-            {directory.members.map((member) => <li className="document-row" key={member.user_id}>
-              <div><strong>{member.user_id}</strong><p className="source-meta">{member.role}</p></div>
-              <span className="document-status">{member.status === 'ACTIVE' ? 'Active' : 'Access removed'}</span>
+          <dl className="workspace-metrics" aria-label="Member statistics">
+            <div><dt>Members</dt><dd>{directory.members.length}</dd></div>
+            <div className="metric-approved"><dt>Active</dt><dd>{directory.members.filter(member => member.status === 'ACTIVE').length}</dd></div>
+            <div className="metric-revoked"><dt>Access removed</dt><dd>{directory.members.filter(member => member.status === 'REVOKED').length}</dd></div>
+          </dl>
+          {directory.members.length === 0 ? <p className="list-empty">No members found.</p>
+            : <div className="activity-table-wrap"><table className="activity-table workspace-table">
+              <thead><tr><th scope="col">Account</th><th scope="col">Role</th><th scope="col">Status</th>
+                <th scope="col" className="table-action">Actions</th></tr></thead><tbody>
+            {directory.members.map((member) => <tr key={member.user_id}>
+              <th scope="row">{member.user_id}</th><td>{member.role}</td>
+              <td><span className={`table-status table-status-${member.status === 'ACTIVE' ? 'approved' : 'revoked'}`}>
+                {member.status === 'ACTIVE' ? 'Active' : 'Access removed'}
+              </span></td>
+              <td className="table-action">
               {member.can_manage && member.status === 'ACTIVE' && (
                 confirmation === member.user_id ? <div className="review-actions">
                   <button className="outline-button revoke-action" disabled={pending}
@@ -120,8 +131,9 @@ export function WorkspaceMembers({ workspace, workspaceName, onBusy }: {
                   aria-label={`Remove access for ${member.user_id}`}
                   onClick={() => setConfirmation(member.user_id)}>Remove access</button>
               )}
-            </li>)}
-          </ul>
+              </td>
+            </tr>)}
+          </tbody></table></div>}
         </section>
       </>}
     </div>
