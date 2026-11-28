@@ -10,8 +10,8 @@ const reasons: Record<string, string> = {
   other: 'Other concern',
 };
 
-export function ReportAnswer({ workspace, queryId, reported }: {
-  workspace: string; queryId: string; reported?: boolean;
+export function ReportAnswer({ workspace, queryId, reported, onReported }: {
+  workspace: string; queryId: string; reported?: boolean; onReported: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('incorrect_answer');
@@ -33,6 +33,7 @@ export function ReportAnswer({ workspace, queryId, reported }: {
       const result = await response.json();
       setOutcome(result.status === 'already_reported' ? 'Already reported' : 'Report sent to the workspace manager.');
       setOpen(false);
+      onReported();
     } catch {
       setError('Could not submit the report. Please try again.');
     } finally {
@@ -41,7 +42,7 @@ export function ReportAnswer({ workspace, queryId, reported }: {
   }
 
   return <div className="answer-report">
-    {reported || outcome ? <p role="status">{reported ? 'Already reported' : outcome}</p>
+    {reported || outcome ? <p role="status">{outcome || 'Already reported'}</p>
       : <button className="outline-button" aria-expanded={open} onClick={() => setOpen(!open)}>
         <Flag size={13} /> Report an answer
       </button>}

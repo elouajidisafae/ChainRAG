@@ -138,13 +138,17 @@ def test_private_history_on_postgresql(monkeypatch):
             return httpx.Response(200, json=anchor) if anchor else httpx.Response(404)
         if request.url.path.endswith("/permissions/check"):
             return httpx.Response(200, json={"allowed": request.url.params["user_id"] in access})
-        assert request.url.path == "/fabric/documents/DOC_HISTORY"
-        return httpx.Response(200, json={
+        active_doc = {
             "doc_id": "DOC_HISTORY", "workspace_id": "WS_TEST", "version": doc_version,
             "status": doc_status, "merkle_format": FORMAT,
             "merkle_root": corrected_root if doc_version == "2" else "a" * 64,
             "validator_id": auditor if doc_version == "2" else "", "chunk_count": 1,
-        })
+        }
+        if request.url.path == "/fabric/documents":
+            assert request.url.params["workspace_id"] == "WS_TEST"
+            return httpx.Response(200, json=[active_doc])
+        assert request.url.path == "/fabric/documents/DOC_HISTORY"
+        return httpx.Response(200, json=active_doc)
 
     build_services = app.build_services
     def services(*args, **kwargs):
@@ -246,6 +250,7 @@ def test_private_history_on_postgresql(monkeypatch):
         assert [item["id"] for item in first.get(history_path).json()] == [conversation_id]
         assert second.get(history_path).json() == []
         assert second.get(detail).status_code == 404
+        assert second.get(f"{detail}/report-statuses").status_code == 404
         assert first.get(f"/workspaces/WS_OTHER/conversations/{conversation_id}").status_code == 403
         assert second.post(chat_path, json={"question": "Cross-account write", "conversation_id": conversation_id}).status_code == 404
         assert len(model_calls) == 1
@@ -333,6 +338,9 @@ def test_private_history_on_postgresql(monkeypatch):
         assert second.patch(status_path, json={"action": "LINK_VERSION", "version": 2}).json()["status"] == "VERSION_LINKED"
         assert second.patch(status_path, json={"action": "LINK_VERSION", "version": 2}).status_code == 409
         assert len(added_user.get(status_path).json()["events"]) == 3
+        report_statuses = f"{detail}/report-statuses"
+        assert second.get(report_statuses).status_code == 403
+        assert first.get(report_statuses).json() == [{"query_id": recent_query, "report_status": "VERSION_LINKED"}]
         proof_id = str(uuid4())
         payload = {"action": "CLOSE_UPDATED", "proof_query_id": proof_id, "note": "Version verified"}
         assert added_user.patch(status_path, json=payload).status_code == 409
@@ -344,6 +352,10 @@ def test_private_history_on_postgresql(monkeypatch):
         assert corrected["correction_case"]["reviewer_id"] == auditor
         assert corrected["events"][-1]["evidence"]["action"] == "VERSION_APPROVED"
         assert corrected["events"][-1]["fabric_tx_id"] == "case-tx"
+        assert first.get(report_statuses).json() == [{"query_id": recent_query, "report_status": "CORRECTED"}]
+        updated_answer = first.get(detail).json()["turns"][1]["answer"]
+        assert updated_answer["report_status"] == "CORRECTED" and updated_answer["status"] == "SOURCE_UNAVAILABLE"
+        assert updated_answer["sources"] == [] and "correction_case" not in updated_answer
         manifest = fabric.get("http://fabric.test/fabric/documents/DOC_HISTORY").json()
         proof = {
             "query_id": proof_id, "status": "ANSWERED",
@@ -363,6 +375,7 @@ def test_private_history_on_postgresql(monkeypatch):
         anchors_online = True
         assert added_user.post(f"{status_path}/retry-anchor").json()["anchor_confirmed"]
         closed = added_user.get(status_path).json()
+        assert first.get(report_statuses).json() == [{"query_id": recent_query, "report_status": "RESOLVED"}]
         assert closed["review_status"] == "RESOLVED"
         assert [event["evidence"]["action"] for event in closed["events"]] == [
             "TAKE_OWNERSHIP", "REQUEST_CORRECTION", "LINK_VERSION", "VERSION_APPROVED", "CLOSE_UPDATED",

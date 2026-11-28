@@ -745,6 +745,26 @@ def create_app() -> FastAPI:
         check_chat_access(workspace_id, user_id)
         return history.list_conversations(user_id, workspace_id)
 
+    def project_conversation_report_statuses(workspace_id, rows):
+        if any(row["correction_case"].get("status") == "VERSION_LINKED" for row in rows):
+            with httpx.Client(base_url=gateway_url, timeout=10) as gateway:
+                project_approved_cases(gateway, workspace_id, rows)
+        for row in rows:
+            case = row.pop("correction_case", None) or {}
+            if row.get("report_status") != "RESOLVED" and case.get("status"):
+                row["report_status"] = case["status"]
+
+    @app.get("/workspaces/{workspace_id}/conversations/{conversation_id}/report-statuses")
+    def conversation_report_statuses(workspace_id: str, conversation_id: UUID, user_id: str = Depends(require_user)):
+        if history is None:
+            raise HTTPException(503, "Private history requires PostgreSQL.")
+        check_chat_access(workspace_id, user_id)
+        if not history.owns_conversation(user_id, workspace_id, conversation_id):
+            raise HTTPException(404, "Conversation not found.")
+        rows = history.conversation_report_statuses(user_id, workspace_id, conversation_id)
+        project_conversation_report_statuses(workspace_id, rows)
+        return rows
+
     @app.get("/workspaces/{workspace_id}/conversations/{conversation_id}")
     def get_conversation(workspace_id: str, conversation_id: UUID, user_id: str = Depends(require_user)):
         if history is None:
@@ -753,6 +773,11 @@ def create_app() -> FastAPI:
         conversation = history.get_conversation(user_id, workspace_id, conversation_id)
         if conversation is None:
             raise HTTPException(404, "Conversation not found.")
+        answers = [turn["answer"] for turn in conversation["turns"]]
+        for answer in answers:
+            if answer.get("correction_case") is None:
+                answer["correction_case"] = {}
+        project_conversation_report_statuses(workspace_id, answers)
         fabric = FabricDocumentStatus(gateway_url)
         manifests = {}
         for turn in conversation["turns"]:

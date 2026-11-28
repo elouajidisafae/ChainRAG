@@ -16,6 +16,8 @@ type CaseDetails = {
 };
 
 export const caseStatusLabels: Record<string, string> = {
+  OPEN: 'Open',
+  UNDER_REVIEW: 'Under review',
   OWNED: 'Owned',
   CORRECTION_REQUESTED: 'Correction requested',
   VERSION_LINKED: 'Version linked · Awaiting approval',

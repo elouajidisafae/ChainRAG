@@ -268,7 +268,8 @@ class HistoryStore:
                 SELECT c.id, c.title, COALESCE(jsonb_agg(
                     jsonb_build_object(
                         'id', t.id, 'question', t.question, 'answer',
-                        t.response || jsonb_build_object('reported', r.query_id IS NOT NULL, 'report_status', r.review_status)
+                        t.response || jsonb_build_object('reported', r.query_id IS NOT NULL,
+                            'report_status', r.review_status, 'correction_case', r.correction_case)
                     ) ORDER BY t.id
                 ) FILTER (WHERE t.id IS NOT NULL), '[]'::jsonb) AS turns
                 FROM conversations c LEFT JOIN conversation_turns t ON t.conversation_id = c.id
@@ -277,6 +278,16 @@ class HistoryStore:
                 WHERE c.owner_user_id = %s AND c.workspace_id = %s AND c.id = %s
                 GROUP BY c.id, c.title
             """, (user_id, workspace_id, conversation_id)).fetchone()
+
+    def conversation_report_statuses(self, user_id, workspace_id, conversation_id):
+        with self.connect() as db:
+            return db.execute("""
+                SELECT DISTINCT r.query_id, r.review_status AS report_status, r.correction_case
+                FROM conversations c JOIN conversation_turns t ON t.conversation_id = c.id
+                JOIN answer_reports r ON r.workspace_id = c.workspace_id
+                    AND r.query_id = (t.response->>'query_id')::uuid
+                WHERE c.owner_user_id = %s AND c.workspace_id = %s AND c.id = %s
+            """, (user_id, workspace_id, conversation_id)).fetchall()
 
     @staticmethod
     def _insert_query_audit(db, workspace_id: str, evidence: dict):

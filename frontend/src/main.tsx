@@ -8,7 +8,7 @@ import {
 import { AdminMaintenance } from './AdminMaintenance';
 import { AdminUsers } from './AdminUsers';
 import { AdminWorkspaces } from './AdminWorkspaces';
-import { CorrectionRequests } from './CorrectionCase';
+import { CorrectionRequests, caseStatusLabels } from './CorrectionCase';
 import { AnswerReports, ReportAnswer } from './AnswerReports';
 import { MyActivity } from './MyActivity';
 import { DocumentAudit } from './DocumentAudit';
@@ -186,6 +186,7 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const workspaceChats = conversations.filter((chat) => chat.workspace === workspace);
   const turns = workspaceChats.find((chat) => chat.id === activeChatId)?.turns ?? [];
+  const hasTrackedReport = turns.some(turn => turn.answer?.report_status && turn.answer.report_status !== 'RESOLVED');
   const [historyError, setHistoryError] = useState('');
   const [historyLoading, setHistoryLoading] = useState(session.history_enabled);
   const [pending, setPending] = useState(false);
@@ -246,6 +247,43 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
       .finally(() => { if (!controller.signal.aborted) setHistoryLoading(false); });
     return () => controller.abort();
   }, [historyPath, session.history_enabled, showChat, workspace]);
+
+  useEffect(() => {
+    if (!session.history_enabled || !showChat || !hasTrackedReport || !activeChatId || activeChatId.startsWith('local-')) return;
+    const controller = new AbortController();
+    const statusPath = `${historyPath}/${encodeURIComponent(activeChatId)}/report-statuses`;
+    let checking = false;
+    async function refreshReportStatuses() {
+      if (checking || controller.signal.aborted || document.hidden) return;
+      checking = true;
+      try {
+        const response = await fetch(statusPath, { signal: controller.signal });
+        if (!response.ok || controller.signal.aborted) return;
+        const updates: { query_id: string; report_status: string }[] = await response.json();
+        if (controller.signal.aborted) return;
+        const statuses = new Map(updates.map(item => [item.query_id, item.report_status]));
+        setConversations(previous => previous.map(chat => chat.id !== activeChatId ? chat : {
+          ...chat, turns: chat.turns.map(turn => {
+            const status = statuses.get(turn.answer?.query_id ?? '');
+            if (!status || !turn.answer || turn.answer.report_status === status) return turn;
+            return { ...turn, answer: { ...turn.answer, reported: true, report_status: status } };
+          }),
+        }));
+      } catch {
+        // Keep the last known status until the next refresh.
+      } finally {
+        checking = false;
+      }
+    }
+    void refreshReportStatuses();
+    const timer = window.setInterval(refreshReportStatuses, 20_000);
+    document.addEventListener('visibilitychange', refreshReportStatuses);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshReportStatuses);
+    };
+  }, [activeChatId, hasTrackedReport, historyPath, session.history_enabled, showChat]);
 
   async function signOut() {
     setPending(true);
@@ -556,9 +594,14 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
                       {turn.answer?.query_id && <details className="answer-details">
                         <summary>Answer details</summary><p className="source-meta">Query ID <code>{turn.answer.query_id}</code></p>
                       </details>}
-                      {turn.answer?.report_status && <p className="source-meta">Report status: {turn.answer.report_status.toLowerCase().replaceAll('_', ' ')}</p>}
+                      {turn.answer?.report_status && <p className="source-meta">Report status: {caseStatusLabels[turn.answer.report_status] ?? turn.answer.report_status}</p>}
                       {turn.answer?.status === 'ANSWERED' && turn.answer.query_id &&
-                        <ReportAnswer key={turn.answer.query_id} workspace={workspace} queryId={turn.answer.query_id} reported={turn.answer.reported} />}
+                        <ReportAnswer key={turn.answer.query_id} workspace={workspace} queryId={turn.answer.query_id} reported={turn.answer.reported}
+                          onReported={() => setConversations(previous => previous.map(chat => chat.id !== activeChatId ? chat : {
+                            ...chat, turns: chat.turns.map(item => item.id !== turn.id || !item.answer ? item : {
+                              ...item, answer: { ...item.answer, reported: true, report_status: item.answer.report_status ?? 'OPEN' },
+                            }),
+                          }))} />}
                     </div>
                   </div>
                 </article>
