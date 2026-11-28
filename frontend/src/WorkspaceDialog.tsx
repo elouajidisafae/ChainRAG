@@ -21,6 +21,7 @@ export function WorkspaceDialog({ label, busy, onClose, children }: {
 
   return <dialog ref={ref} className="workspace-dialog" aria-label={label} onCancel={event => {
     event.preventDefault();
+    event.stopPropagation();
     if (!busy) onClose();
   }}>
     {children}

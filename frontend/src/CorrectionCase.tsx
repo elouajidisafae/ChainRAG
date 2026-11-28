@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
+import { ArrowRight, ClipboardList } from 'lucide-react';
 import { WorkspaceDialog } from './WorkspaceDialog';
 
 type CaseState = {
@@ -21,6 +21,14 @@ export const caseStatusLabels: Record<string, string> = {
   VERSION_LINKED: 'Version linked',
   CLOSURE_PENDING: 'Closure pending',
   RESOLVED: 'Resolved',
+};
+
+const eventLabels: Record<string, string> = {
+  TAKE_OWNERSHIP: 'Ownership taken',
+  REQUEST_CORRECTION: 'Correction requested',
+  LINK_VERSION: 'Version linked',
+  CLOSE_UPDATED: 'Closed as source updated',
+  CLOSE_REVOKED: 'Closed as source revoked',
 };
 
 export function CorrectionCase({ workspace, queryId, manager, userId, onBusy, onClose, onChanged }: {
@@ -64,6 +72,8 @@ export function CorrectionCase({ workspace, queryId, manager, userId, onBusy, on
   const isOwner = manager && Boolean(state?.owner) && state?.owner === userId;
   const closed = details?.review_status === 'RESOLVED' || state?.status === 'RESOLVED';
   const canRequestCorrection = isOwner && state?.status === 'OWNED';
+  const canVerifyCorrection = isOwner && !closed && state?.status === 'VERSION_LINKED';
+  const awaitingCorrection = state?.status === 'CORRECTION_REQUESTED';
 
   async function update(action: string, payload: Record<string, unknown> = {}) {
     if (pending) return;
@@ -93,46 +103,53 @@ export function CorrectionCase({ workspace, queryId, manager, userId, onBusy, on
     }
   }
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const action = ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value;
-    if (action === 'REQUEST_CORRECTION' || action === 'CLOSE_REVOKED') {
-      if (source) void update(action, { doc_id: source.doc_id, version: source.version, assignee, note });
-    } else if (action === 'CLOSE_UPDATED') {
-      void update(action, { proof_query_id: proof, note });
-    }
-  }
-
   return <WorkspaceDialog label="Correction case" busy={pending} onClose={onClose}>
-    <div className="version-heading"><h3>Correction case</h3><button className="outline-button" disabled={pending} onClick={onClose}>Close</button></div>
-    <p className="source-meta">Query ID <code>{queryId}</code></p>
+    <div className="version-heading"><div><h3>Correction case</h3><p className="source-meta case-query">Query ID <code>{queryId}</code></p></div>
+      <button className="outline-button" disabled={pending} onClick={onClose}>Close</button></div>
     {error && <p className="error" role="alert">{error}</p>}
+    {!state && !error && <p role="status">Loading correction case…</p>}
     {state && <>
-      <dl className="version-evidence">
-        <div><dt>Status</dt><dd>{closed ? 'Resolved' : caseStatusLabels[state.status ?? ''] ?? 'Open'}</dd></div>
+      <dl className="governance-facts">
+        <div><dt>Status</dt><dd><span role="status" className={`table-status table-status-${closed ? 'approved' : 'pending'}`}>
+          {closed ? 'Resolved' : caseStatusLabels[state.status ?? ''] ?? 'Open'}</span></dd></div>
         {state.owner && <div><dt>Case owner</dt><dd>{state.owner}</dd></div>}
-        {state.doc_id && <div><dt>Document</dt><dd>{state.doc_id} · Version {state.source_version}</dd></div>}
         {state.assignee && <div><dt>Assigned to</dt><dd>{state.assignee}</dd></div>}
+        {state.doc_id && <div className="case-document"><dt>Document</dt><dd><code>{state.doc_id}</code><span>Version {state.source_version}</span></dd></div>}
         {state.corrected_version && <div><dt>Corrected version</dt><dd>{state.corrected_version}</dd></div>}
-        {state.request_note && <div><dt>Correction request</dt><dd>{state.request_note}</dd></div>}
-        {state.closure_note && <div><dt>Closure note</dt><dd>{state.closure_note}</dd></div>}
-        {state.proof_query_id && <div><dt>Verification query</dt><dd><code>{state.proof_query_id}</code></dd></div>}
+        {state.proof_query_id && <div className="case-document"><dt>Verification query</dt><dd><code>{state.proof_query_id}</code></dd></div>}
       </dl>
+      {state.request_note && <div className="case-note"><h4>Correction instructions</h4><p>{state.request_note}</p></div>}
+      {state.closure_note && <div className="case-note"><h4>Closure note</h4><p>{state.closure_note}</p></div>}
+      {awaitingCorrection && <div className="case-notice" role="status"><ClipboardList size={19} aria-hidden="true" />
+        <div><strong>{manager ? 'Waiting for the corrected version' : 'Correction assigned to you'}</strong>
+          <p>{manager ? `${state.assignee} can now submit and link a new version.`
+            : 'Submit a new version of this document, then link it below.'}</p></div>
+      </div>}
       {manager && !closed && state.status !== 'CLOSURE_PENDING' && details?.can_take_ownership && <button className="upload-submit" disabled={pending} onClick={() => void update('TAKE_OWNERSHIP')}>Take ownership</button>}
-      {isOwner && !closed && state.status !== 'CLOSURE_PENDING' && state.status !== 'RESOLVED' && <form className="upload-form review-form" onSubmit={submit}>
-        <label>Cited version<select className="workspace-select" value={sourceIndex} onChange={event => setSourceIndex(event.target.value)}>
+      {canRequestCorrection && <form className="upload-form review-form case-form" onSubmit={event => {
+        event.preventDefault();
+        if (source) void update('REQUEST_CORRECTION', { doc_id: source.doc_id, version: source.version, assignee, note });
+      }}>
+        <h4>Assign the correction</h4>
+        <label>Cited version<select className="workspace-select" value={sourceIndex} disabled={pending} onChange={event => setSourceIndex(event.target.value)}>
           {details?.sources?.map((entry, index) => <option key={index} value={index}>{entry.doc_id} · Version {entry.version}</option>)}
         </select></label>
-        {canRequestCorrection && <label>Document Manager<select className="workspace-select" value={assignee} onChange={event => setAssignee(event.target.value)}>
+        <label>Document Manager<select required className="workspace-select" value={assignee} disabled={pending} onChange={event => setAssignee(event.target.value)}>
           <option value="">Select an assignee</option>{assignees.map(user => <option key={user}>{user}</option>)}
-        </select></label>}
-        {state.status === 'VERSION_LINKED' && <label>Anchored verification Query ID<input value={proof} onChange={event => setProof(event.target.value)} /></label>}
-        <label>Decision note<textarea rows={3} maxLength={1000} value={note} onChange={event => setNote(event.target.value)} /></label>
-        <div className="review-actions">
-          {canRequestCorrection && <button className="upload-submit" value="REQUEST_CORRECTION" disabled={pending || !source || !assignee || !note.trim()}>Request a correction</button>}
-          {state.status === 'VERSION_LINKED' && <button className="outline-button" value="CLOSE_UPDATED" disabled={pending || !proof.trim() || !note.trim()}>Close as source updated</button>}
-          <button className="outline-button" value="CLOSE_REVOKED" disabled={pending || !source || !note.trim()}>Close as source revoked</button>
-        </div>
+        </select></label>
+        <label>Correction instructions<textarea required rows={3} maxLength={1000} value={note} disabled={pending} onChange={event => setNote(event.target.value)} /></label>
+        <button className="upload-submit" disabled={pending || !source || !assignee || !note.trim()}>
+          Request a correction <ArrowRight size={15} />
+        </button>
+      </form>}
+      {canVerifyCorrection && <form className="upload-form review-form case-form" onSubmit={event => {
+        event.preventDefault();
+        void update('CLOSE_UPDATED', { proof_query_id: proof.trim(), note });
+      }}>
+        <h4>Verify the corrected version</h4>
+        <label>Anchored verification Query ID<input required value={proof} disabled={pending} onChange={event => setProof(event.target.value)} /></label>
+        <label>Closure note<textarea required rows={3} maxLength={1000} value={note} disabled={pending} onChange={event => setNote(event.target.value)} /></label>
+        <button className="upload-submit" disabled={pending || !proof.trim() || !note.trim()}>Close as source updated</button>
       </form>}
       {!manager && ['CORRECTION_REQUESTED', 'VERSION_LINKED'].includes(state.status ?? '') && <form className="upload-form review-form" onSubmit={event => {
         event.preventDefault(); void update('LINK_VERSION', { version: Number(version) });
@@ -143,11 +160,12 @@ export function CorrectionCase({ workspace, queryId, manager, userId, onBusy, on
       </form>}
       {details?.events && details.events.length > 0 && <section className="role-history" aria-label="Case evidence">
         <h3>Case evidence</h3>
-        <ul className="document-rows">{details.events.map(event => <li className="document-row" key={event.evidence.event_id}>
-          <div><strong>{event.evidence.action.toLowerCase().replaceAll('_', ' ')}</strong>
+        <ol className="case-timeline">{details.events.map(event => <li key={event.evidence.event_id}>
+          <div><strong>{eventLabels[event.evidence.action] ?? event.evidence.action}</strong>
             <p className="source-meta">{event.evidence.actor_id} · {new Date(event.evidence.occurred_at).toLocaleString('en-GB')}</p></div>
-          {event.fabric_tx_id ? <code>{event.fabric_tx_id}</code> : <span className="table-status table-status-pending">Pending anchor</span>}
-        </li>)}</ul>
+          {event.fabric_tx_id ? <div className="case-event-reference"><span className="table-status table-status-approved">Anchored in Fabric</span>
+            <code>{event.fabric_tx_id}</code></div> : <span className="table-status table-status-pending">Pending anchor</span>}
+        </li>)}</ol>
         {manager && waiting && <button className="outline-button" disabled={pending} onClick={() => void update('RETRY')}>Retry Fabric anchor</button>}
       </section>}
     </>}
@@ -170,7 +188,10 @@ export function CorrectionRequests({ workspace, onBusy }: { workspace: string; o
   }, [workspace, revision]);
 
   return <section className="upload-card" aria-labelledby="correction-requests">
-    <h2 id="correction-requests">Correction requests</h2>
+    <div className="version-heading"><h2 id="correction-requests">Correction requests</h2>
+      {requests?.some(item => item.correction_case.status === 'CORRECTION_REQUESTED') && <span className="table-status table-status-pending" role="status">
+        {requests.filter(item => item.correction_case.status === 'CORRECTION_REQUESTED').length} awaiting correction
+      </span>}</div>
     {error ? <p role="alert">Could not load correction requests.</p>
       : !requests ? <p role="status">Loading requests…</p>
       : requests.length === 0 ? <p className="source-meta">No assigned corrections.</p>

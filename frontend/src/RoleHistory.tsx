@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { WorkspaceDialog } from './WorkspaceDialog';
 
 export const roleReasons = {
   ONBOARDING: 'Onboarding',
@@ -16,6 +17,7 @@ type RoleChange = {
 export function RoleHistory({ workspace, revision }: { workspace: string; revision: number }) {
   const [rows, setRows] = useState<RoleChange[]>();
   const [error, setError] = useState(false);
+  const [selected, setSelected] = useState<RoleChange>();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -29,6 +31,9 @@ export function RoleHistory({ workspace, revision }: { workspace: string; revisi
     return () => controller.abort();
   }, [workspace, revision]);
 
+  const date = (row: RoleChange) => new Date(row.recorded_at).toLocaleString('en-GB');
+  const reason = (row: RoleChange) => roleReasons[row.reason as keyof typeof roleReasons] ?? 'Legacy operation';
+
   return <section aria-label="Role history" className="role-history">
     <h3>Role history</h3>
     {error ? <p className="error" role="alert">Could not read role history from Fabric.</p>
@@ -38,13 +43,30 @@ export function RoleHistory({ workspace, revision }: { workspace: string; revisi
         <thead><tr><th scope="col">Date</th><th scope="col">Account</th><th scope="col">Previous role</th>
           <th scope="col">New role</th><th scope="col">Reason</th><th scope="col">Application actor</th><th scope="col">Fabric evidence</th></tr></thead>
         <tbody>{rows.map(row => <tr key={`${row.tx_id}:${row.user_id}`}>
-          <td>{new Date(row.recorded_at).toLocaleString('en-GB')}</td><th scope="row">{row.user_id}</th>
-          <td>{row.previous_role || 'None'}</td><td>{row.new_role || 'Removed'}</td>
-          <td>{roleReasons[row.reason as keyof typeof roleReasons] ?? 'Legacy operation'}</td>
+          <td>{date(row)}</td><th scope="row">{row.user_id}</th>
+          <td>{row.previous_role || 'None'}</td>
+          <td><span className={`table-status table-status-${row.new_role ? 'approved' : 'revoked'}`}>
+            {row.new_role || 'Removed'}</span></td>
+          <td>{reason(row)}</td>
           <td>{row.actor_id || 'Unavailable'}</td>
-          <td><details><summary>Transaction details</summary><p>Transaction ID <code>{row.tx_id}</code></p>
-            <p>Signer fingerprint <code>{row.signer_sha256}</code></p></details></td>
+          <td><button className="outline-button" onClick={() => setSelected(row)}>Transaction details</button></td>
         </tr>)}</tbody>
       </table></div>}
+    {selected && <WorkspaceDialog label="Role change transaction" busy={false} onClose={() => setSelected(undefined)}>
+      <header className="version-heading"><div><h3>Role change transaction</h3><p className="source-meta">{selected.user_id}</p></div>
+        <button className="outline-button" onClick={() => setSelected(undefined)}>Close</button></header>
+      <dl className="governance-facts">
+        <div><dt>Date</dt><dd>{date(selected)}</dd></div>
+        <div><dt>Application actor</dt><dd>{selected.actor_id || 'Unavailable'}</dd></div>
+        <div><dt>Previous role</dt><dd>{selected.previous_role || 'None'}</dd></div>
+        <div><dt>New role</dt><dd><span className={`table-status table-status-${selected.new_role ? 'approved' : 'revoked'}`}>
+          {selected.new_role || 'Removed'}</span></dd></div>
+        <div><dt>Reason</dt><dd>{reason(selected)}</dd></div>
+      </dl>
+      <dl className="governance-proofs">
+        <div><dt>Transaction ID</dt><dd><code>{selected.tx_id}</code></dd></div>
+        <div><dt>Signer fingerprint</dt><dd><code>{selected.signer_sha256}</code></dd></div>
+      </dl>
+    </WorkspaceDialog>}
   </section>;
 }
