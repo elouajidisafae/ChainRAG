@@ -991,6 +991,7 @@ def create_app() -> FastAPI:
                     }.items()
                 ):
                     raise HTTPException(502, "Fabric n’a pas confirmé l’approbation.")
+                sync_reviewed_corrections(gateway, workspace_id, confirmed, user_id)
         except (EmbeddingError, VectorStoreError) as exc:
             raise HTTPException(502, "L’indexation ou la vérification dans Qdrant a échoué.") from exc
         except (httpx.HTTPError, ValueError) as exc:
@@ -1059,6 +1060,7 @@ def create_app() -> FastAPI:
                     "doc_id": doc_id, "workspace_id": workspace_id, "version": str(version), "status": "REJECTED",
                 }.items()):
                     raise HTTPException(502, "Fabric did not confirm the rejection.")
+                sync_reviewed_corrections(gateway, workspace_id, confirmed, user_id)
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not record the rejection in Fabric.") from exc
         record_activity(user_id, workspace_id, "document_rejected", f"{doc_id} · v{version}", "rejected", result.get("tx_id"))
@@ -1151,6 +1153,7 @@ def create_app() -> FastAPI:
         try:
             with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
                 require_document_role(gateway, workspace_id, user_id, "Workspace Manager")
+                rows = project_approved_cases(gateway, workspace_id, history.list_answer_reports(workspace_id, doc_id, version))
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not verify workspace access.") from exc
         return [
@@ -1158,7 +1161,7 @@ def create_app() -> FastAPI:
                 {key: source[key] for key in ("label", "doc_id", "version", "chunk_id")}
                 for source in (row["sources"] or [])
             ]}
-            for row in history.list_answer_reports(workspace_id, doc_id, version)
+            for row in rows
         ]
 
     def get_case(workspace_id, query_id):
@@ -1196,6 +1199,74 @@ def create_app() -> FastAPI:
             history.confirm_case_anchor(query_id, event_id, reply["tx_id"], evidence["action"].startswith("CLOSE_"))
         return True
 
+    def store_case_event(workspace_id, query_id, row, state, actor, role, action):
+        event = {
+            "format": "chainrag-correction-v1", "event_id": str(uuid4()), "case_id": str(query_id),
+            "workspace_id": workspace_id, "actor_id": actor, "actor_role": role, "action": action,
+            "occurred_at": datetime.now(timezone.utc).isoformat(), "revision": row["case_revision"] + 1,
+            "previous_event_sha256": sha256_hex(canonical_bytes(row["events"][-1]["evidence"])) if row["events"] else None,
+            "state": state,
+        }
+        return history.save_case_transition(workspace_id, query_id, row["case_revision"], state, event)
+
+    def case_version_decision(state, manifest):
+        if state.get("status") != "VERSION_LINKED" or manifest.get("doc_id") != state.get("doc_id"):
+            return None
+        if manifest.get("version") != str(state.get("corrected_version")):
+            return None
+        decision = manifest.get("status")
+        if decision not in {"APPROVED", "REJECTED"}:
+            return None
+        new_state = {
+            **state, "reviewer_id": manifest.get("validator_id"), "version_decision_at": manifest.get("validation_timestamp"),
+            "fabric_state_sha256": sha256_hex(canonical_bytes(manifest)),
+        }
+        if decision == "APPROVED":
+            new_state["status"] = "CORRECTED"
+        else:
+            new_state["status"] = "CORRECTION_REQUESTED"
+            new_state["rejected_version"] = new_state.pop("corrected_version")
+        return new_state
+
+    def sync_reviewed_corrections(gateway, workspace_id, manifest, actor):
+        if history is None:
+            return
+        try:
+            for query_id in history.linked_correction_ids(workspace_id, manifest["doc_id"], manifest["version"]):
+                row = get_case(workspace_id, query_id)
+                state = case_version_decision(row["correction_case"], manifest)
+                if state and store_case_event(
+                    workspace_id, query_id, row, state, actor, "Workspace Manager", f"VERSION_{manifest['status']}",
+                ):
+                    anchor_case_events(gateway, workspace_id, query_id)
+        except history.database_error:
+            logger.exception("Could not synchronize correction cases after the document decision.")
+
+    def current_case_version_decision(gateway, workspace_id, state):
+        if state.get("status") != "VERSION_LINKED":
+            return None
+        try:
+            manifest = fetch_document(gateway, workspace_id, state["doc_id"])
+            return case_version_decision(state, manifest) if manifest.get("status") == "APPROVED" else None
+        except (HTTPException, httpx.HTTPError, ValueError):
+            return None
+
+    def project_approved_cases(gateway, workspace_id, rows):
+        linked = [row for row in rows if row["correction_case"].get("status") == "VERSION_LINKED"]
+        if linked:
+            try:
+                manifests = gateway.get("/fabric/documents", params={"workspace_id": workspace_id}).raise_for_status().json()
+                approved = {manifest["doc_id"]: manifest for manifest in manifests
+                            if manifest.get("workspace_id") == workspace_id and manifest.get("status") == "APPROVED"}
+                for row in linked:
+                    state = row["correction_case"]
+                    manifest = approved.get(state["doc_id"])
+                    if manifest and (decision := case_version_decision(state, manifest)):
+                        row["correction_case"] = decision
+            except (httpx.HTTPError, TypeError, AttributeError, ValueError, KeyError):
+                logger.warning("Could not refresh linked case approvals for %s.", workspace_id)
+        return rows
+
     @app.get("/workspaces/{workspace_id}/corrections")
     def assigned_corrections(workspace_id: str, user_id: str = Depends(require_user)):
         if history is None:
@@ -1203,7 +1274,7 @@ def create_app() -> FastAPI:
         try:
             with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
                 require_document_role(gateway, workspace_id, user_id, "Document Manager")
-            return history.assigned_corrections(workspace_id, user_id)
+                return project_approved_cases(gateway, workspace_id, history.assigned_corrections(workspace_id, user_id))
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not verify workspace access.") from exc
 
@@ -1218,6 +1289,9 @@ def create_app() -> FastAPI:
                     raise HTTPException(403, "No access to this correction case.")
                 row = get_case(workspace_id, query_id)
                 check_case_assignee(role, row, user_id)
+                reconciled = current_case_version_decision(gateway, workspace_id, row["correction_case"])
+                if reconciled:
+                    row["correction_case"] = reconciled
                 if role == "Document Manager":
                     state = row["correction_case"]
                     return {"query_id": query_id, "correction_case": {k: v for k, v in state.items() if k != "closure_note"}}
@@ -1308,13 +1382,17 @@ def create_app() -> FastAPI:
                     if previous_owner and case_role(gateway, workspace_id, previous_owner) == "Workspace Manager":
                         raise HTTPException(409, "This case already has an active owner.")
                     state.update(owner=user_id, status=state.get("status", "OWNED"))
-                elif action == "LINK_VERSION" and role == "Document Manager" and state.get("status") in {"CORRECTION_REQUESTED", "VERSION_LINKED"}:
+                elif action == "LINK_VERSION" and role == "Document Manager":
+                    if state.get("status") != "CORRECTION_REQUESTED":
+                        raise HTTPException(409, "A version has already been linked to this correction.")
                     if request.version is None or request.version <= state["source_version"]:
                         raise HTTPException(422, "Choose a newer version of the cited document.")
                     version = fetch_version(gateway, workspace_id, state["doc_id"], request.version)
                     if version.get("author_id") != user_id or version.get("status") not in {"PENDING", "APPROVED"}:
                         raise HTTPException(422, "Link a version you submitted that is pending or approved.")
                     state.update(status="VERSION_LINKED", corrected_version=request.version)
+                    for key in ("reviewer_id", "version_decision_at", "fabric_state_sha256"):
+                        state.pop(key, None)
                 elif role != "Workspace Manager" or state.get("owner") != user_id:
                     raise HTTPException(403, "The case owner must perform this action.")
                 elif action == "REQUEST_CORRECTION":
@@ -1329,7 +1407,7 @@ def create_app() -> FastAPI:
                     state.update(status="CORRECTION_REQUESTED", doc_id=request.doc_id, source_version=request.version,
                                  assignee=request.assignee, request_note=note)
                     state.pop("corrected_version", None)
-                elif action == "CLOSE_UPDATED" and state.get("status") == "VERSION_LINKED":
+                elif action == "CLOSE_UPDATED" and state.get("status") in {"VERSION_LINKED", "CORRECTED"}:
                     if request.proof_query_id is None or not note:
                         raise HTTPException(422, "Add a verified query and a closure note.")
                     manifest = fetch_document(gateway, workspace_id, state["doc_id"])
@@ -1356,7 +1434,7 @@ def create_app() -> FastAPI:
                     state.update(status="CLOSURE_PENDING", closure="SOURCE_UPDATED", closure_note=note,
                                  proof_query_id=str(request.proof_query_id), proof_tx_id=anchor["tx_id"],
                                  fabric_state_sha256=state_hash)
-                elif action == "CLOSE_REVOKED" and state.get("status") in {"OWNED", "CORRECTION_REQUESTED", "VERSION_LINKED"}:
+                elif action == "CLOSE_REVOKED" and state.get("status") in {"OWNED", "CORRECTION_REQUESTED", "VERSION_LINKED", "CORRECTED"}:
                     if request.version is None or not note or not any(
                         source["doc_id"] == request.doc_id and source["version"] == request.version for source in (row["sources"] or [])
                     ):
@@ -1370,15 +1448,25 @@ def create_app() -> FastAPI:
                 else:
                     raise HTTPException(409, "This action is unavailable at the current stage.")
 
-                event = {
-                    "format": "chainrag-correction-v1", "event_id": str(uuid4()), "case_id": str(query_id),
-                    "workspace_id": workspace_id, "actor_id": user_id, "actor_role": role, "action": action,
-                    "occurred_at": datetime.now(timezone.utc).isoformat(), "revision": row["case_revision"] + 1,
-                    "previous_event_sha256": sha256_hex(canonical_bytes(row["events"][-1]["evidence"])) if row["events"] else None,
-                    "state": state,
-                }
-                if not history.save_case_transition(workspace_id, query_id, row["case_revision"], state, event):
+                if action == "CLOSE_UPDATED" and current.get("status") == "VERSION_LINKED":
+                    corrected = case_version_decision(current, manifest)
+                    if not corrected or not store_case_event(
+                        workspace_id, query_id, row, corrected, manifest.get("validator_id") or "",
+                        "Workspace Manager", "VERSION_APPROVED",
+                    ):
+                        raise HTTPException(409, "This case changed. Reload it before trying again.")
+                    row = get_case(workspace_id, query_id)
+                    state = {**corrected, **state}
+                if not store_case_event(workspace_id, query_id, row, state, user_id, role, action):
                     raise HTTPException(409, "This case changed. Reload it before trying again.")
+                if action == "LINK_VERSION" and version["status"] == "APPROVED":
+                    row = get_case(workspace_id, query_id)
+                    corrected = current_case_version_decision(gateway, workspace_id, row["correction_case"])
+                    if corrected and store_case_event(
+                        workspace_id, query_id, row, corrected,
+                        corrected.get("reviewer_id") or "", "Workspace Manager", "VERSION_APPROVED",
+                    ):
+                        state = corrected
                 confirmed = anchor_case_events(gateway, workspace_id, query_id)
             record_activity(user_id, workspace_id, "report_reviewed", str(query_id), action)
             status = "RESOLVED" if confirmed and action.startswith("CLOSE_") else state["status"]

@@ -76,7 +76,7 @@ type ReportAlert = {
 
 const statusLabels = { OPEN: 'Open', UNDER_REVIEW: 'Under review', RESOLVED: 'Resolved' };
 
-export function AnswerReports({ workspace, userId, onBusy }: { workspace: string; userId?: string | null; onBusy: (busy: boolean) => void }) {
+export function AnswerReports({ workspace, userId, documentsRevision, onBusy }: { workspace: string; userId?: string | null; documentsRevision: number; onBusy: (busy: boolean) => void }) {
   const [reports, setReports] = useState<AnswerReport[]>();
   const [alerts, setAlerts] = useState<ReportAlert[]>();
   const [error, setError] = useState('');
@@ -104,7 +104,7 @@ export function AnswerReports({ workspace, userId, onBusy }: { workspace: string
     void load();
     const timer = window.setInterval(load, 60_000);
     return () => { controller.abort(); window.clearInterval(timer); };
-  }, [base, reportPath, revision]);
+  }, [base, reportPath, revision, documentsRevision]);
 
   const visible = filter ? reports?.filter(report => report.sources.some(source =>
     source.doc_id === filter.doc_id && String(source.version) === filter.version)) : reports;
@@ -132,7 +132,7 @@ export function AnswerReports({ workspace, userId, onBusy }: { workspace: string
           <td>{new Date(report.reported_at).toLocaleString('en-GB')}</td>
           <td>{reasons[report.reason]}</td><td><code>{report.query_id}</code></td>
           <td>{report.sources.map(source => <div key={source.label}>{source.label} · <code>{source.doc_id}</code> · Version {source.version}</div>)}</td>
-          <td><span className={`table-status table-status-${report.review_status === 'RESOLVED' ? 'approved' : 'pending'}`}>
+          <td><span className={`table-status table-status-${report.review_status === 'RESOLVED' || report.correction_case?.status === 'CORRECTED' ? 'approved' : 'pending'}`}>
             {caseStatusLabels[report.correction_case?.status ?? ''] ?? statusLabels[report.review_status]}</span></td>
           <td><button className="outline-button" onClick={() => {
             setSelected(report);

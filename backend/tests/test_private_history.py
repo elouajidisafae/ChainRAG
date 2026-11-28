@@ -21,6 +21,9 @@ def test_private_history_on_postgresql(monkeypatch):
 
     monkeypatch.setenv("CHAINRAG_DATABASE_URL", dsn)
     monkeypatch.setenv("CHAINRAG_DEV_USER_ID", "must_not_bypass_login")
+    monkeypatch.setenv("CHAINRAG_DEMO_EMBEDDINGS", "1")
+    monkeypatch.setenv("QDRANT_PATH", "")
+    monkeypatch.setenv("QDRANT_URL", "")
     alice, bob = f"alice-{uuid4()}", f"bob-{uuid4()}"
     admin, auditor = f"admin-{uuid4()}", f"auditor-{uuid4()}"
     password = "a-long-test-password"
@@ -45,6 +48,11 @@ def test_private_history_on_postgresql(monkeypatch):
     workspaces = []
     query_anchors = {}
     case_anchors = {}
+    corrected_data = b"Full-time employees are entitled to 30 days of paid leave."
+    prepared = app.DocumentPreparer(app.Settings.from_env()).prepare(
+        corrected_data, "policy.txt", "WS_TEST", "DOC_HISTORY", 2,
+    )
+    corrected_root, _ = prepared.chunk_proofs()
     members = [{"workspace_id": "WS_MANAGED", "user_id": alice, "role": "Workspace Manager", "status": "ACTIVE"}]
 
     def answer(question, *, workspace_id, user_id):
@@ -54,6 +62,7 @@ def test_private_history_on_postgresql(monkeypatch):
         ], context_documents=[("DOC_HISTORY", 1)])
 
     def gateway(request):
+        nonlocal doc_version
         if request.url.path == "/fabric/admin/workspaces":
             return httpx.Response(200, json=workspaces)
         if request.url.path == "/fabric/workspaces" and request.method == "POST":
@@ -103,10 +112,18 @@ def test_private_history_on_postgresql(monkeypatch):
         if request.url.path.startswith("/fabric/audit/workspaces/"):
             case_id = request.url.path.split("/")[-2]
             return httpx.Response(200, json=[anchor for anchor in case_anchors.values() if anchor["case_id"] == case_id])
+        if request.url.path == "/fabric/documents/DOC_HISTORY/versions/2/activate":
+            assert json.loads(request.content)["validator_id"] == auditor
+            doc_version = "2"
+            return httpx.Response(200)
+        if request.url.path == "/ipfs/download/test-correction":
+            return httpx.Response(200, content=corrected_data)
         if request.url.path.startswith("/fabric/documents/DOC_HISTORY/versions/"):
             return httpx.Response(200, json={
                 "doc_id": "DOC_HISTORY", "workspace_id": "WS_TEST", "version": request.url.path.rsplit("/", 1)[-1],
                 "status": doc_status if request.url.path.endswith("/1") else "PENDING", "author_id": bob,
+                "ipfs_cid": "test-correction", "sha256_hash": prepared.sha256, "merkle_root": corrected_root,
+                "merkle_format": FORMAT, "chunk_count": len(prepared.chunks),
             })
         if request.url.path.startswith("/fabric/audit/queries/"):
             query_id = request.url.path.split("/")[-2]
@@ -124,11 +141,17 @@ def test_private_history_on_postgresql(monkeypatch):
         assert request.url.path == "/fabric/documents/DOC_HISTORY"
         return httpx.Response(200, json={
             "doc_id": "DOC_HISTORY", "workspace_id": "WS_TEST", "version": doc_version,
-            "status": doc_status, "merkle_format": FORMAT, "merkle_root": "a" * 64,
-            "chunk_count": 1,
+            "status": doc_status, "merkle_format": FORMAT,
+            "merkle_root": corrected_root if doc_version == "2" else "a" * 64,
+            "validator_id": auditor if doc_version == "2" else "", "chunk_count": 1,
         })
 
-    monkeypatch.setattr(app, "build_services", lambda *args, **kwargs: SimpleNamespace(rag=SimpleNamespace(ask=answer)))
+    build_services = app.build_services
+    def services(*args, **kwargs):
+        result = build_services(*args, **kwargs)
+        result.rag = SimpleNamespace(ask=answer)
+        return result
+    monkeypatch.setattr(app, "build_services", services)
     api = app.create_app()
     real_client = httpx.Client
     history_path = "/workspaces/WS_TEST/conversations"
@@ -308,10 +331,19 @@ def test_private_history_on_postgresql(monkeypatch):
         assert len(requested["events"]) == 2
         assert len(second.get("/workspaces/WS_TEST/corrections").json()) == 1
         assert second.patch(status_path, json={"action": "LINK_VERSION", "version": 2}).json()["status"] == "VERSION_LINKED"
+        assert second.patch(status_path, json={"action": "LINK_VERSION", "version": 2}).status_code == 409
+        assert len(added_user.get(status_path).json()["events"]) == 3
         proof_id = str(uuid4())
         payload = {"action": "CLOSE_UPDATED", "proof_query_id": proof_id, "note": "Version verified"}
         assert added_user.patch(status_path, json=payload).status_code == 409
-        doc_version = "2"
+        approved = added_user.post("/workspaces/WS_TEST/documents/DOC_HISTORY/versions/2/approve",
+                                   json={"filename": "policy.txt", "comment": "Approved corrected policy"})
+        assert approved.status_code == 200, approved.text
+        corrected = added_user.get(status_path).json()
+        assert corrected["correction_case"]["status"] == "CORRECTED"
+        assert corrected["correction_case"]["reviewer_id"] == auditor
+        assert corrected["events"][-1]["evidence"]["action"] == "VERSION_APPROVED"
+        assert corrected["events"][-1]["fabric_tx_id"] == "case-tx"
         manifest = fabric.get("http://fabric.test/fabric/documents/DOC_HISTORY").json()
         proof = {
             "query_id": proof_id, "status": "ANSWERED",
@@ -333,14 +365,14 @@ def test_private_history_on_postgresql(monkeypatch):
         closed = added_user.get(status_path).json()
         assert closed["review_status"] == "RESOLVED"
         assert [event["evidence"]["action"] for event in closed["events"]] == [
-            "TAKE_OWNERSHIP", "REQUEST_CORRECTION", "LINK_VERSION", "CLOSE_UPDATED",
+            "TAKE_OWNERSHIP", "REQUEST_CORRECTION", "LINK_VERSION", "VERSION_APPROVED", "CLOSE_UPDATED",
         ]
         assert all(event["fabric_tx_id"] == "case-tx" for event in closed["events"])
         assert administrator.get("/admin/report-alerts").json() == []
 
         auditor_role = "Auditor"
         result = added_user.get(f"{status_path}/verify")
-        assert [event["status"] for event in result.json()["events"]] == ["VERIFIED"] * 4
+        assert [event["status"] for event in result.json()["events"]] == ["VERIFIED"] * 5
         assert added_user.get(status_path).status_code == 403
         assert "Update the policy" not in result.text and "Version verified" not in result.text
         with store.connect() as db:

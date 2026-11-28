@@ -4,7 +4,7 @@ import { WorkspaceDialog } from './WorkspaceDialog';
 
 type CaseState = {
   status?: string; owner?: string; assignee?: string; doc_id?: string; source_version?: number;
-  corrected_version?: number; request_note?: string; closure_note?: string; proof_query_id?: string;
+  corrected_version?: number; reviewer_id?: string | null; rejected_version?: number; request_note?: string; closure_note?: string; proof_query_id?: string;
 };
 type CaseDetails = {
   query_id: string;
@@ -18,7 +18,8 @@ type CaseDetails = {
 export const caseStatusLabels: Record<string, string> = {
   OWNED: 'Owned',
   CORRECTION_REQUESTED: 'Correction requested',
-  VERSION_LINKED: 'Version linked',
+  VERSION_LINKED: 'Version linked · Awaiting approval',
+  CORRECTED: 'Corrected',
   CLOSURE_PENDING: 'Closure pending',
   RESOLVED: 'Resolved',
 };
@@ -27,6 +28,8 @@ const eventLabels: Record<string, string> = {
   TAKE_OWNERSHIP: 'Ownership taken',
   REQUEST_CORRECTION: 'Correction requested',
   LINK_VERSION: 'Version linked',
+  VERSION_APPROVED: 'Corrected version approved',
+  VERSION_REJECTED: 'Linked version rejected',
   CLOSE_UPDATED: 'Closed as source updated',
   CLOSE_REVOKED: 'Closed as source revoked',
 };
@@ -72,7 +75,8 @@ export function CorrectionCase({ workspace, queryId, manager, userId, onBusy, on
   const isOwner = manager && Boolean(state?.owner) && state?.owner === userId;
   const closed = details?.review_status === 'RESOLVED' || state?.status === 'RESOLVED';
   const canRequestCorrection = isOwner && state?.status === 'OWNED';
-  const canVerifyCorrection = isOwner && !closed && state?.status === 'VERSION_LINKED';
+  const canVerifyCorrection = isOwner && !closed && state?.status === 'CORRECTED';
+  const correctionApproved = state?.status === 'CORRECTED';
   const awaitingCorrection = state?.status === 'CORRECTION_REQUESTED';
 
   async function update(action: string, payload: Record<string, unknown> = {}) {
@@ -110,16 +114,23 @@ export function CorrectionCase({ workspace, queryId, manager, userId, onBusy, on
     {!state && !error && <p role="status">Loading correction case…</p>}
     {state && <>
       <dl className="governance-facts">
-        <div><dt>Status</dt><dd><span role="status" className={`table-status table-status-${closed ? 'approved' : 'pending'}`}>
+        <div><dt>Status</dt><dd><span role="status" className={`table-status table-status-${closed || correctionApproved ? 'approved' : 'pending'}`}>
           {closed ? 'Resolved' : caseStatusLabels[state.status ?? ''] ?? 'Open'}</span></dd></div>
         {state.owner && <div><dt>Case owner</dt><dd>{state.owner}</dd></div>}
         {state.assignee && <div><dt>Assigned to</dt><dd>{state.assignee}</dd></div>}
         {state.doc_id && <div className="case-document"><dt>Document</dt><dd><code>{state.doc_id}</code><span>Version {state.source_version}</span></dd></div>}
         {state.corrected_version && <div><dt>Corrected version</dt><dd>{state.corrected_version}</dd></div>}
+        {state.reviewer_id && <div><dt>Reviewed by</dt><dd>{state.reviewer_id}</dd></div>}
         {state.proof_query_id && <div className="case-document"><dt>Verification query</dt><dd><code>{state.proof_query_id}</code></dd></div>}
       </dl>
       {state.request_note && <div className="case-note"><h4>Correction instructions</h4><p>{state.request_note}</p></div>}
       {state.closure_note && <div className="case-note"><h4>Closure note</h4><p>{state.closure_note}</p></div>}
+      {awaitingCorrection && state.rejected_version && <p className="source-meta">
+        Version {state.rejected_version} was rejected. Submit a new version to continue.
+      </p>}
+      {state.status === 'VERSION_LINKED' && <div className="case-notice" role="status"><ClipboardList size={19} aria-hidden="true" />
+        <div><strong>Waiting for approval</strong><p>This version is linked and ready for a workspace manager to review.</p></div>
+      </div>}
       {awaitingCorrection && <div className="case-notice" role="status"><ClipboardList size={19} aria-hidden="true" />
         <div><strong>{manager ? 'Waiting for the corrected version' : 'Correction assigned to you'}</strong>
           <p>{manager ? `${state.assignee} can now submit and link a new version.`
@@ -151,7 +162,7 @@ export function CorrectionCase({ workspace, queryId, manager, userId, onBusy, on
         <label>Closure note<textarea required rows={3} maxLength={1000} value={note} disabled={pending} onChange={event => setNote(event.target.value)} /></label>
         <button className="upload-submit" disabled={pending || !proof.trim() || !note.trim()}>Close as source updated</button>
       </form>}
-      {!manager && ['CORRECTION_REQUESTED', 'VERSION_LINKED'].includes(state.status ?? '') && <form className="upload-form review-form" onSubmit={event => {
+      {!manager && state.status === 'CORRECTION_REQUESTED' && <form className="upload-form review-form" onSubmit={event => {
         event.preventDefault(); void update('LINK_VERSION', { version: Number(version) });
       }}>
         <label>Version already submitted<input type="number" min={(state.source_version ?? 0) + 1}
@@ -197,6 +208,9 @@ export function CorrectionRequests({ workspace, onBusy }: { workspace: string; o
       : requests.length === 0 ? <p className="source-meta">No assigned corrections.</p>
       : <ul className="document-rows">{requests.map(item => <li key={item.query_id} className="document-row">
         <div><strong>{item.correction_case.doc_id}</strong><p className="source-meta">Version {item.correction_case.source_version}</p></div>
+        <span className={`table-status table-status-${['CORRECTED', 'RESOLVED'].includes(item.correction_case.status ?? '') ? 'approved' : 'pending'}`}>
+          {caseStatusLabels[item.correction_case.status ?? ''] ?? 'Open'}
+        </span>
         <button className="outline-button" onClick={() => setSelected(item.query_id)}>Open case</button>
       </li>)}</ul>}
     {selected && <CorrectionCase workspace={workspace} queryId={selected} manager={false} onBusy={onBusy}

@@ -500,8 +500,9 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
         workspaceControl={workspaceControl} onBusy={setUploading} /> : showReview ? <main className="main">
         <header className="topbar"><div className="topbar-title"><ShieldCheck size={18} /><h1>Review</h1></div>{workspaceControl}</header>
         <div className="documents-content">
-          <DocumentList key={`review-${workspace}`} workspace={workspace} review userId={session.user_id} revision={documentsRevision} onBusy={setUploading} />
-          <AnswerReports key={`reports-${workspace}`} workspace={workspace} userId={session.user_id} onBusy={setUploading} />
+          <DocumentList key={`review-${workspace}`} workspace={workspace} review userId={session.user_id} revision={documentsRevision} onBusy={setUploading}
+            onDecision={() => setDocumentsRevision(value => value + 1)} />
+          <AnswerReports key={`reports-${workspace}`} workspace={workspace} userId={session.user_id} documentsRevision={documentsRevision} onBusy={setUploading} />
         </div>
       </main> : showDocuments ? <main className="main">
         <header className="topbar"><div className="topbar-title"><FileText size={18} /><h1>Documents</h1></div>{workspaceControl}</header>

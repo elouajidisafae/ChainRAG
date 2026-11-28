@@ -199,7 +199,7 @@ function VersionHistory({ endpoint, document, revision, workspace, canUploadVers
   </section>;
 }
 
-export function DocumentList({ workspace, review = false, userId, revision, canUploadVersion = false, canRevoke = false, onBusy }: {
+export function DocumentList({ workspace, review = false, userId, revision, canUploadVersion = false, canRevoke = false, onBusy, onDecision }: {
   workspace: string;
   review?: boolean;
   canUploadVersion?: boolean;
@@ -207,6 +207,7 @@ export function DocumentList({ workspace, review = false, userId, revision, canU
   userId?: string | null;
   revision: number;
   onBusy: (busy: boolean) => void;
+  onDecision?: () => void;
 }) {
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -281,6 +282,7 @@ export function DocumentList({ workspace, review = false, userId, revision, canU
       setNotice(action === 'reject' ? (selected.version === '1' ? 'Document rejected.' : 'Version rejected.') : selected.version === '1' ? 'Document approved.' : 'Version activated.');
       setSelected(null);
       setReload((value) => value + 1);
+      onDecision?.();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'The review could not be saved.');
     } finally {

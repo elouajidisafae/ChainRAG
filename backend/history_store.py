@@ -328,6 +328,14 @@ class HistoryStore:
                 """, (query_id,)).fetchall()
             return row
 
+    def linked_correction_ids(self, workspace_id, doc_id, version):
+        with self.connect() as db:
+            return [row["query_id"] for row in db.execute("""
+                SELECT query_id FROM answer_reports
+                WHERE workspace_id = %s AND correction_case->>'status' = 'VERSION_LINKED'
+                  AND correction_case->>'doc_id' = %s AND correction_case->>'corrected_version' = %s
+            """, (workspace_id, doc_id, version)).fetchall()]
+
     def assigned_corrections(self, workspace_id, assignee):
         with self.connect() as db:
             return db.execute("""
