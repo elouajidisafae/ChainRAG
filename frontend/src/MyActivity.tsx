@@ -15,6 +15,7 @@ const actionLabels: Record<string, string> = {
   receipt_verified: 'Receipt verified',
   query_anchored: 'Query log anchored',
   conversation: 'Conversation updated',
+  answer_reported: 'Answer reported',
 };
 
 type ActivityData = {
@@ -71,7 +72,11 @@ export function MyActivity({ initialWorkspace, onOpenConversation }: {
     <header className="topbar"><div className="topbar-title"><Activity size={18} /><h1>My Activity</h1></div></header>
     <div className="documents-content activity-dashboard">
       <section className="upload-card activity-filters" aria-label="Activity filters">
-        <label>Workspace
+        {data && !data.is_admin && data.workspaces.length === 1
+          ? <div className="activity-workspace"><span>Workspace</span>
+            <div className="workspace-current"><Layers3 size={16} /><strong>{data.workspaces[0].name}</strong></div>
+          </div>
+          : <label>Workspace
           <select className="workspace-select" value={workspace} onChange={event => {
             setWorkspace(event.target.value);
             setAction('all');
@@ -80,7 +85,7 @@ export function MyActivity({ initialWorkspace, onOpenConversation }: {
             {data?.is_admin && <option value="administration">Administration</option>}
             {data?.workspaces.map(item => <option key={item.workspace_id} value={item.workspace_id}>{item.name}</option>)}
           </select>
-        </label>
+        </label>}
         <label>Action
           <select className="workspace-select" value={action} onChange={event => setAction(event.target.value)}>
             <option value="all">All actions</option>

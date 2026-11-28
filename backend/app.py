@@ -184,6 +184,10 @@ class ChatResponse(BaseModel):
     query_id: UUID | None = None
 
 
+class AnswerReportRequest(BaseModel):
+    reason: Literal["incorrect_answer", "irrelevant_source", "outdated_information", "other"]
+
+
 class QueryLogAnchorRequest(BaseModel):
     expected_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
@@ -1032,6 +1036,37 @@ def create_app() -> FastAPI:
                 return anchor
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Fabric did not confirm the query audit anchor.") from exc
+
+    @app.post("/workspaces/{workspace_id}/chat/queries/{query_id}/report")
+    def report_answer(
+        workspace_id: str, query_id: UUID, request: AnswerReportRequest, user_id: str = Depends(require_user),
+    ):
+        if history is None:
+            raise HTTPException(403, "Reporting requires an authenticated account.")
+        check_chat_access(workspace_id, user_id)
+        outcome = history.report_answer(workspace_id, user_id, query_id, request.reason)
+        if outcome == "missing":
+            raise HTTPException(404, "No eligible answer was found.")
+        if outcome == "reported":
+            record_activity(user_id, workspace_id, "answer_reported", str(query_id), outcome)
+        return {"status": outcome}
+
+    @app.get("/workspaces/{workspace_id}/answer-reports")
+    def list_answer_reports(workspace_id: str, user_id: str = Depends(require_user)):
+        if history is None:
+            raise HTTPException(403, "Reporting requires an authenticated account.")
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
+                require_document_role(gateway, workspace_id, user_id, "Workspace Manager")
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Could not verify workspace access.") from exc
+        return [
+            {**row, "sources": [
+                {key: source[key] for key in ("label", "doc_id", "version", "chunk_id")}
+                for source in (row["sources"] or [])
+            ]}
+            for row in history.list_answer_reports(workspace_id)
+        ]
 
     @app.post("/workspaces/{workspace_id}/chat", response_model=ChatResponse)
     def chat(workspace_id: str, request: ChatRequest, user_id: str = Depends(require_user)) -> ChatResponse:

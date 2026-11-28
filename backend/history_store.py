@@ -49,6 +49,13 @@ CREATE TABLE IF NOT EXISTS rag_query_audit (
     workspace_id text NOT NULL,
     evidence jsonb NOT NULL
 );
+CREATE TABLE IF NOT EXISTS answer_reports (
+    query_id uuid PRIMARY KEY REFERENCES rag_query_audit(query_id),
+    workspace_id text NOT NULL,
+    reason text NOT NULL,
+    reported_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS answer_reports_by_workspace ON answer_reports (workspace_id, reported_at DESC);
 CREATE TABLE IF NOT EXISTS conversations (
     id uuid PRIMARY KEY,
     owner_user_id text NOT NULL REFERENCES chat_users(user_id),
@@ -262,6 +269,28 @@ class HistoryStore:
     def save_query_audit(self, workspace_id: str, evidence: dict):
         with self.connect() as db:
             self._insert_query_audit(db, workspace_id, evidence)
+
+    def report_answer(self, workspace_id: str, user_id: str, query_id: UUID, reason: str) -> str:
+        with self.connect() as db:
+            eligible = db.execute("""
+                SELECT 1 FROM rag_query_audit WHERE query_id = %s AND workspace_id = %s
+                  AND evidence->>'user_id' = %s AND evidence->>'status' = 'ANSWERED'
+            """, (query_id, workspace_id, user_id)).fetchone()
+            if not eligible:
+                return "missing"
+            row = db.execute("""
+                INSERT INTO answer_reports (query_id, workspace_id, reason) VALUES (%s, %s, %s)
+                ON CONFLICT (query_id) DO NOTHING RETURNING query_id
+            """, (query_id, workspace_id, reason)).fetchone()
+            return "reported" if row else "already_reported"
+
+    def list_answer_reports(self, workspace_id: str) -> list[dict]:
+        with self.connect() as db:
+            return db.execute("""
+                SELECT report.query_id, report.reason, report.reported_at, audit.evidence->'cited_sources' AS sources
+                FROM answer_reports report JOIN rag_query_audit audit USING (query_id, workspace_id)
+                WHERE report.workspace_id = %s ORDER BY report.reported_at DESC LIMIT 100
+            """, (workspace_id,)).fetchall()
 
     def get_query_audit(self, workspace_id: str, query_id: UUID) -> dict | None:
         with self.connect() as db:

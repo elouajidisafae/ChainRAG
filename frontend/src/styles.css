@@ -354,7 +354,7 @@ h1, h2, h3, p { margin: 0; }
 .activity-dashboard { width: min(100%, 1240px); margin-inline: auto; grid-template-columns: minmax(0, 1fr); }
 .activity-dashboard .upload-card { width: 100%; min-width: 0; }
 .activity-filters { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.activity-filters label { display: grid; gap: 7px; color: var(--muted); }
+.activity-filters label, .activity-workspace { display: grid; gap: 7px; color: var(--muted); }
 .activity-bars { padding: 0; margin: 14px 0 0; display: grid; gap: 12px; list-style: none; }
 .activity-bars li { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
 .activity-bar { grid-column: 1 / -1; border-radius: 6px; height: 6px; background: #203039; }
@@ -395,3 +395,24 @@ h1, h2, h3, p { margin: 0; }
   .activity-cards .activity-metric { grid-template-columns: auto 1fr auto; }
   .activity-metric strong { grid-column: auto; }
 }
+
+.account-identity {
+  display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 9px 5px 5px;
+  border: 1px solid #28504c; border-radius: 9px; background: #13272a;
+}
+.account-identity > div { display: grid; min-width: 0; }
+.account-identity strong { color: #e7f7f5; overflow-wrap: anywhere; }
+.account-identity small { color: #a6c5c0; font-size: 10px; }
+.account-avatar {
+  display: grid; place-items: center; flex: 0 0 28px; height: 28px; border-radius: 7px;
+  background: #20534c; color: #c7fff3; font-size: 11px; font-weight: 700;
+}
+.workspace-current {
+  display: flex; align-items: center; gap: 7px; padding: 9px; border: 1px solid var(--line);
+  border-radius: 8px; color: #d6ece9; overflow-wrap: anywhere;
+}
+.workspace-current svg { flex: none; color: var(--accent); }
+.answer-report { margin-top: 9px; font-size: 12px; }
+.answer-report-form { margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.answer-report-form label { display: grid; gap: 6px; }
+.answer-report-form .workspace-select { width: fit-content; max-width: 100%; }

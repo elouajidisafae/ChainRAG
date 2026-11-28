@@ -37,6 +37,7 @@ def test_private_history_on_postgresql(monkeypatch):
     assert (doc_id, "1") not in store.workspace_uploads("WS_OTHER")
     access = {alice, bob}
     doc_status = "APPROVED"
+    auditor_role = "Auditor"
     model_calls = []
     workspaces = []
     query_anchors = {}
@@ -75,7 +76,7 @@ def test_private_history_on_postgresql(monkeypatch):
             if user == admin:
                 return httpx.Response(200, json=[])
             if user == auditor:
-                return httpx.Response(200, json=[{"workspace_id": "WS_TEST", "name": "Finance", "role": "Auditor"}])
+                return httpx.Response(200, json=[{"workspace_id": "WS_TEST", "name": "Finance", "role": auditor_role}])
             assert user == bob
             return httpx.Response(200, json=[
                 {"workspace_id": "WS_TEST", "name": "Finance", "role": "End User"},
@@ -219,6 +220,23 @@ def test_private_history_on_postgresql(monkeypatch):
             "workspace": "WS_TEST", "action": "conversation",
         }).json()["entries"]] == ["conversation"]
         assert first.get("/activity", params={"workspace": "administration"}).json()["entries"] == []
+
+        recent_query = restored.json()["turns"][1]["answer"]["query_id"]
+        report_endpoint = f"/workspaces/WS_TEST/chat/queries/{recent_query}/report"
+        reason = {"reason": "outdated_information"}
+        assert second.post(report_endpoint, json=reason).status_code == 404
+        assert first.post(report_endpoint, json=reason).json() == {"status": "reported"}
+        assert first.post(report_endpoint, json=reason).json() == {"status": "already_reported"}
+        reports_endpoint = "/workspaces/WS_TEST/answer-reports"
+        assert first.get(reports_endpoint).status_code == 403
+        assert added_user.get(reports_endpoint).status_code == 403
+        auditor_role = "Workspace Manager"
+        reports = added_user.get(reports_endpoint)
+        assert len(reports.json()) == 1
+        assert reports.json()[0]["sources"] == [
+            {"label": "S1", "doc_id": "DOC_HISTORY", "version": 1, "chunk_id": "chunk"},
+        ]
+        assert "Private" not in reports.text and "Follow-up" not in reports.text and alice not in reports.text
 
         doc_status = "REVOKED"
         hidden = first.get(detail).json()["turns"][0]["answer"]

@@ -8,6 +8,7 @@ import {
 import { AdminMaintenance } from './AdminMaintenance';
 import { AdminUsers } from './AdminUsers';
 import { AdminWorkspaces } from './AdminWorkspaces';
+import { AnswerReports, ReportAnswer } from './AnswerReports';
 import { MyActivity } from './MyActivity';
 import { DocumentAudit } from './DocumentAudit';
 import { DocumentList } from './DocumentList';
@@ -161,7 +162,8 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
   const showActivity = view === 'activity';
   const viewWorkspaces = showAudit ? auditWorkspaces : showDocuments ? documentWorkspaces
     : showReview || showMembers ? reviewWorkspaces : chatWorkspaces;
-  const activeWorkspace = viewWorkspaces.find((item) => item.workspace_id === workspaceSelection);
+  const singleWorkspace = viewWorkspaces.length === 1 ? viewWorkspaces[0] : undefined;
+  const activeWorkspace = singleWorkspace ?? viewWorkspaces.find((item) => item.workspace_id === workspaceSelection);
   const workspace = session.history_enabled ? activeWorkspace?.workspace_id ?? '' : workspaceSelection;
   const canUpload = activeWorkspace?.role === 'Document Manager';
   const canChooseWorkspace = !session.history_enabled || viewWorkspaces.length > 0;
@@ -283,6 +285,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
 
   function openPage(nextView: WorkspaceView) {
     if (view === nextView || pending || uploading) return;
+    if (workspace) setWorkspace(workspace);
     setView(nextView);
     setUploadFormOpen(false);
     setEditingWorkspace(false);
@@ -403,7 +406,12 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
           {session.is_system_admin && <button className="outline-button" disabled={pending || uploading}
             aria-current={showAdmin ? 'page' : undefined} onClick={() => openPage('admin')}><ShieldCheck size={16} /> Administration</button>}
         </nav>
-        {session.user_id && <div className="account-actions"><span>{session.user_id}</span><button className="outline-button" disabled={pending || uploading} onClick={() => void signOut()}>Sign out</button></div>}
+        {session.user_id && <div className="account-actions">
+          <div className="account-identity" title={session.user_id}>
+            <span className="account-avatar" aria-hidden="true">{session.user_id.slice(0, 2).toUpperCase()}</span>
+            <div><small>Signed in as</small><strong>{session.user_id}</strong></div>
+          </div>
+          <button className="outline-button" disabled={pending || uploading} onClick={() => void signOut()}>Sign out</button></div>}
       </header>
       {showActivity ? null : showAdmin ? <aside className="sidebar admin-sidebar">
         <nav className="admin-nav" aria-label="Administration pages">
@@ -416,10 +424,11 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
         </nav>
       </aside> : <aside className="sidebar" aria-label="Page controls">
         <div className="workspace-section">
-          <label className="label" htmlFor={session.history_enabled && canChooseWorkspace ? 'workspace-select' : undefined}>Workspace</label>
+          <label className="label" htmlFor={session.history_enabled && viewWorkspaces.length > 1 ? 'workspace-select' : undefined}>Workspace</label>
           {session.history_enabled ? (
             <>
-              {canChooseWorkspace && <select id="workspace-select" className="workspace-select" value={workspace}
+              {singleWorkspace && <div className="workspace-current"><Layers3 size={16} /><strong>{singleWorkspace.name}</strong></div>}
+              {viewWorkspaces.length > 1 && <select id="workspace-select" className="workspace-select" value={workspace}
                 disabled={pending || uploading || workspacesLoading}
                 onChange={(event) => chooseWorkspace(event.target.value)}>
                 <option value="" disabled>Choose a workspace</option>
@@ -472,6 +481,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
         <header className="topbar"><div className="topbar-title"><ShieldCheck size={18} /><h1>Review</h1></div></header>
         <div className="documents-content">
           <DocumentList key={workspace} workspace={workspace} review userId={session.user_id} revision={documentsRevision} onBusy={setUploading} />
+          <AnswerReports key={workspace} workspace={workspace} />
         </div>
       </main> : showDocuments ? <main className="main">
         <header className="topbar"><div className="topbar-title"><FileText size={18} /><h1>Documents</h1></div></header>
@@ -524,6 +534,8 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
                       {turn.answer?.query_id && <details className="answer-details">
                         <summary>Answer details</summary><p className="source-meta">Query ID <code>{turn.answer.query_id}</code></p>
                       </details>}
+                      {turn.answer?.status === 'ANSWERED' && turn.answer.query_id &&
+                        <ReportAnswer key={turn.answer.query_id} workspace={workspace} queryId={turn.answer.query_id} />}
                     </div>
                   </div>
                 </article>
@@ -564,6 +576,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
               {active && <>
                 <blockquote>{source.excerpt}</blockquote>
                 <dl className="version-evidence source-evidence">
+                  <div><dt>Cited chunk ID</dt><dd><code>{source.chunk_id}</code></dd></div>
                   <div><dt>Document ID</dt><dd><code>{source.doc_id}</code></dd></div>
                   {source.verification && <>
                     <div><dt>Fabric status at answer time</dt><dd>Approved</dd></div>
