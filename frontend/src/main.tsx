@@ -2,8 +2,8 @@ import { StrictMode, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  Activity, ArrowUp, ArrowUpRight, BookOpen, CircleHelp, FileSearch, FileText, Layers3,
-  Link2, LoaderCircle, MessageSquare, Plus, ShieldCheck, Users, X,
+  ArrowUp, ArrowUpRight, BookOpen, CircleHelp, FileSearch, FileText, Layers3,
+  Link2, LoaderCircle, MessageSquare, Moon, Plus, ShieldCheck, Sun, Users, X,
 } from 'lucide-react';
 import { AdminMaintenance } from './AdminMaintenance';
 import { AdminUsers } from './AdminUsers';
@@ -67,6 +67,12 @@ function requestError(status: number) {
 }
 
 function App() {
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => localStorage.getItem('chainrag.theme') === 'light' ? 'light' : 'dark');
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#090e15' : '#f3f8f8');
+    localStorage.setItem('chainrag.theme', theme);
+  }, [theme]);
   const [session, setSession] = useState<Session | null>(null);
   const [sessionError, setSessionError] = useState('');
   const [userId, setUserId] = useState('');
@@ -125,10 +131,12 @@ function App() {
     </main>
   );
 
-  return <WorkspaceApp session={session} onSignedOut={() => setSession({ history_enabled: true, user_id: null })} />;
+  return <WorkspaceApp theme={theme} onThemeChange={() => setTheme(value => value === 'dark' ? 'light' : 'dark')} session={session} onSignedOut={() => setSession({ history_enabled: true, user_id: null })} />;
 }
 
-function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut: () => void }) {
+function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
+  session: Session; onSignedOut: () => void; theme: 'dark' | 'light'; onThemeChange: () => void;
+}) {
   const preferenceKey = session.user_id ? `chainrag.workspace.${session.user_id}` : '';
   const [workspaceSelection, setWorkspace] = useState(() => preferenceKey ? localStorage.getItem(preferenceKey) ?? '' : '');
   const [availableWorkspaces, setAvailableWorkspaces] = useState<Workspace[]>([]);
@@ -402,16 +410,21 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
           {auditWorkspaces.length > 0 && <button className="outline-button" disabled={pending || uploading}
             aria-current={showAudit ? 'page' : undefined} onClick={() => openPage('audit')}><ShieldCheck size={16} /> Audit</button>}
           {session.history_enabled && <button className="outline-button" disabled={pending || uploading}
-            aria-current={showActivity ? 'page' : undefined} onClick={() => openPage('activity')}><Activity size={16} /> My Activity</button>}
+            aria-current={showActivity ? 'page' : undefined} onClick={() => openPage('activity')}>My Activity</button>}
           {session.is_system_admin && <button className="outline-button" disabled={pending || uploading}
             aria-current={showAdmin ? 'page' : undefined} onClick={() => openPage('admin')}><ShieldCheck size={16} /> Administration</button>}
         </nav>
-        {session.user_id && <div className="account-actions">
-          <div className="account-identity" title={session.user_id}>
-            <span className="account-avatar" aria-hidden="true">{session.user_id.slice(0, 2).toUpperCase()}</span>
-            <div><small>Signed in as</small><strong>{session.user_id}</strong></div>
-          </div>
-          <button className="outline-button" disabled={pending || uploading} onClick={() => void signOut()}>Sign out</button></div>}
+        <div className="account-actions">
+          <button type="button" className="icon-button theme-toggle" onClick={onThemeChange}
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+            {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
+          {session.user_id && <>
+            <strong className="account-name" title={session.user_id}>{session.user_id}</strong>
+            <button className="outline-button" disabled={pending || uploading} onClick={() => void signOut()}>Sign out</button>
+          </>}
+        </div>
       </header>
       {showActivity ? null : showAdmin ? <aside className="sidebar admin-sidebar">
         <nav className="admin-nav" aria-label="Administration pages">

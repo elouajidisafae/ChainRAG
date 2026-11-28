@@ -66,6 +66,7 @@ export function MyActivity({ initialWorkspace, onOpenConversation }: {
   const conversationView = Boolean(data?.workspaces.some(item => item.role === 'End User' && (workspace === 'all' || item.workspace_id === workspace))) &&
     (action === 'conversation' || (action === 'all' && counts.every(item => item.action === 'conversation')));
   const biggest = Math.max(1, ...counts.map(item => item.count));
+  const showTransactions = Boolean(data?.entries.some(entry => entry.tx_id));
   const selectedCount = action === 'all' ? total : counts.find(item => item.action === action)?.count ?? 0;
 
   return <main className="main">
@@ -118,7 +119,8 @@ export function MyActivity({ initialWorkspace, onOpenConversation }: {
             <thead><tr><th scope="col">{conversationView ? 'Last activity' : 'Date'}</th><th scope="col">Workspace</th>
               {!conversationView && <th scope="col">Action</th>}
               <th scope="col">{conversationView ? 'Conversation' : 'Item'}</th>
-              {!conversationView && <><th scope="col">Recorded result</th><th scope="col">Fabric transaction</th></>}
+              {!conversationView && <th scope="col">Recorded result</th>}
+              {showTransactions && <th scope="col">Fabric transaction</th>}
               <th scope="col">Open</th></tr></thead>
             <tbody>{data.entries.map((entry, index) => <tr key={`${entry.occurred_at}-${index}`}>
               <td>{new Date(entry.occurred_at).toLocaleString('en-GB')}</td>
@@ -127,8 +129,8 @@ export function MyActivity({ initialWorkspace, onOpenConversation }: {
               <td>{entry.target}</td>
               {!conversationView && <>
                 <td><span className="activity-result">{label(entry.result)}</span></td>
-                <td>{entry.tx_id ? <code>{entry.tx_id}</code> : '—'}</td>
               </>}
+              {showTransactions && <td>{entry.tx_id ? <code>{entry.tx_id}</code> : '—'}</td>}
               <td>{entry.workspace_id && entry.conversation_id && <button className="outline-button activity-open"
                 onClick={() => onOpenConversation(entry.workspace_id!, entry.conversation_id!)}>
                 Open conversation <ArrowUpRight size={14} />
