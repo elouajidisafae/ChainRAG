@@ -297,6 +297,15 @@ def test_private_history_on_postgresql(monkeypatch):
             "action": "REQUEST_CORRECTION", "doc_id": "DOC_HISTORY", "version": 1,
             "assignee": bob, "note": "Update the policy",
         }).status_code == 200
+        duplicate = added_user.patch(status_path, json={
+            "action": "REQUEST_CORRECTION", "doc_id": "DOC_HISTORY", "version": 1,
+            "assignee": bob, "note": "Attempted duplicate",
+        })
+        assert duplicate.status_code == 409
+        requested = added_user.get(status_path).json()
+        assert requested["correction_case"]["status"] == "CORRECTION_REQUESTED"
+        assert requested["correction_case"]["request_note"] == "Update the policy"
+        assert len(requested["events"]) == 2
         assert len(second.get("/workspaces/WS_TEST/corrections").json()) == 1
         assert second.patch(status_path, json={"action": "LINK_VERSION", "version": 2}).json()["status"] == "VERSION_LINKED"
         proof_id = str(uuid4())

@@ -1317,7 +1317,9 @@ def create_app() -> FastAPI:
                     state.update(status="VERSION_LINKED", corrected_version=request.version)
                 elif role != "Workspace Manager" or state.get("owner") != user_id:
                     raise HTTPException(403, "The case owner must perform this action.")
-                elif action == "REQUEST_CORRECTION" and state.get("status") in {"OWNED", "CORRECTION_REQUESTED", "VERSION_LINKED"}:
+                elif action == "REQUEST_CORRECTION":
+                    if state.get("status") != "OWNED":
+                        raise HTTPException(409, "A correction has already been requested for this case.")
                     if request.version is None or not note or not any(
                         source["doc_id"] == request.doc_id and source["version"] == request.version
                         for source in (row["sources"] or [])
@@ -1379,8 +1381,8 @@ def create_app() -> FastAPI:
                     raise HTTPException(409, "This case changed. Reload it before trying again.")
                 confirmed = anchor_case_events(gateway, workspace_id, query_id)
             record_activity(user_id, workspace_id, "report_reviewed", str(query_id), action)
-            return {"status": "RESOLVED" if confirmed and action.startswith("CLOSE_") else state["status"],
-                    "anchor_confirmed": confirmed}
+            status = "RESOLVED" if confirmed and action.startswith("CLOSE_") else state["status"]
+            return {"status": status, "correction_case": {**state, "status": status}, "anchor_confirmed": confirmed}
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not validate the correction case against Fabric.") from exc
 

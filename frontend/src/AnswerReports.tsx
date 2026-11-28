@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { AlertTriangle, Flag } from 'lucide-react';
-import { CorrectionCase } from './CorrectionCase';
+import { CorrectionCase, caseStatusLabels } from './CorrectionCase';
 
 const reasons: Record<string, string> = {
   incorrect_answer: 'Incorrect answer',
@@ -60,6 +60,7 @@ type AnswerReport = {
   query_id: string;
   reason: string;
   reported_at: string;
+  correction_case?: { status?: string };
   review_status: 'OPEN' | 'UNDER_REVIEW' | 'RESOLVED';
   review_note: string;
   sources: { label: string; doc_id: string; version: number; chunk_id: string }[];
@@ -132,7 +133,7 @@ export function AnswerReports({ workspace, userId, onBusy }: { workspace: string
           <td>{reasons[report.reason]}</td><td><code>{report.query_id}</code></td>
           <td>{report.sources.map(source => <div key={source.label}>{source.label} · <code>{source.doc_id}</code> · Version {source.version}</div>)}</td>
           <td><span className={`table-status table-status-${report.review_status === 'RESOLVED' ? 'approved' : 'pending'}`}>
-            {statusLabels[report.review_status]}</span></td>
+            {caseStatusLabels[report.correction_case?.status ?? ''] ?? statusLabels[report.review_status]}</span></td>
           <td><button className="outline-button" onClick={() => {
             setSelected(report);
           }}>Open case</button></td>

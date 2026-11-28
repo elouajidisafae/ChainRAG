@@ -15,6 +15,14 @@ type CaseDetails = {
   events?: { evidence: { event_id: string; action: string; actor_id: string; occurred_at: string }; fabric_tx_id: string | null }[];
 };
 
+export const caseStatusLabels: Record<string, string> = {
+  OWNED: 'Owned',
+  CORRECTION_REQUESTED: 'Correction requested',
+  VERSION_LINKED: 'Version linked',
+  CLOSURE_PENDING: 'Closure pending',
+  RESOLVED: 'Resolved',
+};
+
 export function CorrectionCase({ workspace, queryId, manager, userId, onBusy, onClose, onChanged }: {
   workspace: string; queryId: string; manager: boolean; userId?: string | null;
   onBusy: (busy: boolean) => void; onClose: () => void; onChanged: () => void;
@@ -54,7 +62,8 @@ export function CorrectionCase({ workspace, queryId, manager, userId, onBusy, on
   const source = details?.sources?.[Number(sourceIndex)];
   const waiting = details?.events?.some(event => !event.fabric_tx_id);
   const isOwner = manager && Boolean(state?.owner) && state?.owner === userId;
-  const closed = details?.review_status === 'RESOLVED';
+  const closed = details?.review_status === 'RESOLVED' || state?.status === 'RESOLVED';
+  const canRequestCorrection = isOwner && state?.status === 'OWNED';
 
   async function update(action: string, payload: Record<string, unknown> = {}) {
     if (pending) return;
@@ -69,6 +78,9 @@ export function CorrectionCase({ workspace, queryId, manager, userId, onBusy, on
       });
       const result = await response.json();
       if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Could not update the correction case.');
+      if (result.correction_case) {
+        setDetails(previous => previous && { ...previous, correction_case: result.correction_case, can_take_ownership: false });
+      }
       if (!result.anchor_confirmed) setError('The change was saved. Its Fabric anchor is pending.');
       setNote('');
       setRevision(value => value + 1);
@@ -97,7 +109,7 @@ export function CorrectionCase({ workspace, queryId, manager, userId, onBusy, on
     {error && <p className="error" role="alert">{error}</p>}
     {state && <>
       <dl className="version-evidence">
-        <div><dt>Status</dt><dd>{closed ? 'Resolved' : state.status?.toLowerCase().replaceAll('_', ' ') ?? 'Open'}</dd></div>
+        <div><dt>Status</dt><dd>{closed ? 'Resolved' : caseStatusLabels[state.status ?? ''] ?? 'Open'}</dd></div>
         {state.owner && <div><dt>Case owner</dt><dd>{state.owner}</dd></div>}
         {state.doc_id && <div><dt>Document</dt><dd>{state.doc_id} · Version {state.source_version}</dd></div>}
         {state.assignee && <div><dt>Assigned to</dt><dd>{state.assignee}</dd></div>}
@@ -111,13 +123,13 @@ export function CorrectionCase({ workspace, queryId, manager, userId, onBusy, on
         <label>Cited version<select className="workspace-select" value={sourceIndex} onChange={event => setSourceIndex(event.target.value)}>
           {details?.sources?.map((entry, index) => <option key={index} value={index}>{entry.doc_id} · Version {entry.version}</option>)}
         </select></label>
-        <label>Document Manager<select className="workspace-select" value={assignee} onChange={event => setAssignee(event.target.value)}>
+        {canRequestCorrection && <label>Document Manager<select className="workspace-select" value={assignee} onChange={event => setAssignee(event.target.value)}>
           <option value="">Select an assignee</option>{assignees.map(user => <option key={user}>{user}</option>)}
-        </select></label>
+        </select></label>}
         {state.status === 'VERSION_LINKED' && <label>Anchored verification Query ID<input value={proof} onChange={event => setProof(event.target.value)} /></label>}
         <label>Decision note<textarea rows={3} maxLength={1000} value={note} onChange={event => setNote(event.target.value)} /></label>
         <div className="review-actions">
-          <button className="upload-submit" value="REQUEST_CORRECTION" disabled={pending || !source || !assignee || !note.trim()}>Request a correction</button>
+          {canRequestCorrection && <button className="upload-submit" value="REQUEST_CORRECTION" disabled={pending || !source || !assignee || !note.trim()}>Request a correction</button>}
           {state.status === 'VERSION_LINKED' && <button className="outline-button" value="CLOSE_UPDATED" disabled={pending || !proof.trim() || !note.trim()}>Close as source updated</button>}
           <button className="outline-button" value="CLOSE_REVOKED" disabled={pending || !source || !note.trim()}>Close as source revoked</button>
         </div>
