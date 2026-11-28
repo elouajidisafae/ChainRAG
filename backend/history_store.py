@@ -253,7 +253,14 @@ class HistoryStore:
         with self.connect() as db:
             return db.execute("""
                 SELECT c.id, c.title, COALESCE(jsonb_agg(
-                    jsonb_build_object('id', t.id, 'question', t.question, 'answer', t.response) ORDER BY t.id
+                    jsonb_build_object(
+                        'id', t.id, 'question', t.question, 'answer',
+                        t.response || jsonb_build_object('reported', EXISTS (
+                            SELECT 1 FROM answer_reports r
+                            WHERE r.workspace_id = c.workspace_id
+                              AND r.query_id = (t.response->>'query_id')::uuid
+                        ))
+                    ) ORDER BY t.id
                 ) FILTER (WHERE t.id IS NOT NULL), '[]'::jsonb) AS turns
                 FROM conversations c LEFT JOIN conversation_turns t ON t.conversation_id = c.id
                 WHERE c.owner_user_id = %s AND c.workspace_id = %s AND c.id = %s

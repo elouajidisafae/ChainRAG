@@ -227,6 +227,9 @@ def test_private_history_on_postgresql(monkeypatch):
         assert second.post(report_endpoint, json=reason).status_code == 404
         assert first.post(report_endpoint, json=reason).json() == {"status": "reported"}
         assert first.post(report_endpoint, json=reason).json() == {"status": "already_reported"}
+        updated_turns = first.get(detail).json()["turns"]
+        assert updated_turns[0]["answer"]["reported"] is False
+        assert updated_turns[1]["answer"]["reported"] is True
         reports_endpoint = "/workspaces/WS_TEST/answer-reports"
         assert first.get(reports_endpoint).status_code == 403
         assert added_user.get(reports_endpoint).status_code == 403

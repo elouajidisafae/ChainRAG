@@ -9,7 +9,9 @@ const reasons: Record<string, string> = {
   other: 'Other concern',
 };
 
-export function ReportAnswer({ workspace, queryId }: { workspace: string; queryId: string }) {
+export function ReportAnswer({ workspace, queryId, reported }: {
+  workspace: string; queryId: string; reported?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('incorrect_answer');
   const [pending, setPending] = useState(false);
@@ -28,7 +30,7 @@ export function ReportAnswer({ workspace, queryId }: { workspace: string; queryI
       });
       if (!response.ok) throw new Error('Could not submit the report.');
       const result = await response.json();
-      setOutcome(result.status === 'already_reported' ? 'Answer already reported.' : 'Report sent to the workspace manager.');
+      setOutcome(result.status === 'already_reported' ? 'Already reported' : 'Report sent to the workspace manager.');
       setOpen(false);
     } catch {
       setError('Could not submit the report. Please try again.');
@@ -38,11 +40,11 @@ export function ReportAnswer({ workspace, queryId }: { workspace: string; queryI
   }
 
   return <div className="answer-report">
-    {outcome ? <p role="status">{outcome}</p>
+    {reported || outcome ? <p role="status">{reported ? 'Already reported' : outcome}</p>
       : <button className="outline-button" aria-expanded={open} onClick={() => setOpen(!open)}>
         <Flag size={13} /> Report an answer
       </button>}
-    {open && <form className="answer-report-form" onSubmit={submit}>
+    {!reported && !outcome && open && <form className="answer-report-form" onSubmit={submit}>
       <label>Reason<select className="workspace-select" value={reason} disabled={pending} onChange={event => setReason(event.target.value)}>
         {Object.entries(reasons).map(([value, title]) => <option key={value} value={value}>{title}</option>)}
       </select></label>

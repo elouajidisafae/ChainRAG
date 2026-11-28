@@ -31,6 +31,7 @@ type Answer = {
   status: 'ANSWERED' | 'NO_CONTEXT' | 'UNSUPPORTED' | 'SOURCE_UNAVAILABLE';
   conversation_id?: string | null;
   query_id?: string | null;
+  reported?: boolean;
   answer: string;
   sources: Source[];
 };
@@ -548,7 +549,7 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
                         <summary>Answer details</summary><p className="source-meta">Query ID <code>{turn.answer.query_id}</code></p>
                       </details>}
                       {turn.answer?.status === 'ANSWERED' && turn.answer.query_id &&
-                        <ReportAnswer key={turn.answer.query_id} workspace={workspace} queryId={turn.answer.query_id} />}
+                        <ReportAnswer key={turn.answer.query_id} workspace={workspace} queryId={turn.answer.query_id} reported={turn.answer.reported} />}
                     </div>
                   </div>
                 </article>
