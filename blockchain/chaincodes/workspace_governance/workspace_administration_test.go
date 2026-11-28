@@ -26,6 +26,7 @@ func TestAdminWorkspaceAssignments(t *testing.T) {
 	stub := shimtest.NewMockStub("workspace_governance", nil)
 	ctx := &contractapi.TransactionContext{}
 	ctx.SetStub(stub)
+	ctx.SetClientIdentity(workspaceIdentity{role: "admin"})
 	run := func(id string, fn func() error) {
 		t.Helper()
 		stub.MockTransactionStart(id)
@@ -40,7 +41,9 @@ func TestAdminWorkspaceAssignments(t *testing.T) {
 		t.Fatal("non-admin could grant auditing")
 	}
 	ctx.SetClientIdentity(workspaceIdentity{role: "admin"})
-	run("grant", func() error { return cc.SetWorkspaceAuditor(ctx, "WS", "auditor", true) })
+	run("grant", func() error {
+		return cc.ChangeWorkspaceRole(ctx, "WS", "sysadmin", "auditor", "GRANT_AUDITOR", "Auditor", "AUDIT_MANDATE")
+	})
 	if err := cc.ReplaceWorkspaceManager(ctx, "WS", "auditor"); err == nil {
 		t.Fatal("replaced a current auditor role")
 	}
@@ -50,6 +53,25 @@ func TestAdminWorkspaceAssignments(t *testing.T) {
 	if err != nil || owner.OwnerID != "next" {
 		t.Fatalf("owner: %v %v", owner, err)
 	}
+	events, err := cc.ListRoleHistory(ctx, "WS")
+	if err != nil || len(events) != 5 {
+		t.Fatalf("role history: %v %v", events, err)
+	}
+	replacement := 0
+	for _, event := range events {
+		switch event.TxID {
+		case "grant":
+			if event.ActorID != "sysadmin" || event.Previous != "" || event.Current != "Auditor" || event.Reason != "AUDIT_MANDATE" {
+				t.Fatalf("invalid grant event: %+v", event)
+			}
+		case "replace":
+			replacement++
+		}
+	}
+	if replacement != 2 {
+		t.Fatal("manager replacement did not capture both changes under the same transaction")
+	}
+
 	for _, user := range []string{"manager", "auditor"} {
 		member, err := cc.GetMember(ctx, "WS", user)
 		if err != nil || member.Status != "REVOKED" {

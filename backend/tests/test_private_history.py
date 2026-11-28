@@ -37,10 +37,14 @@ def test_private_history_on_postgresql(monkeypatch):
     assert (doc_id, "1") not in store.workspace_uploads("WS_OTHER")
     access = {alice, bob}
     doc_status = "APPROVED"
+    doc_version = "1"
+    bob_role = "End User"
+    anchors_online = True
     auditor_role = "Auditor"
     model_calls = []
     workspaces = []
     query_anchors = {}
+    case_anchors = {}
     members = [{"workspace_id": "WS_MANAGED", "user_id": alice, "role": "Workspace Manager", "status": "ACTIVE"}]
 
     def answer(question, *, workspace_id, user_id):
@@ -53,10 +57,12 @@ def test_private_history_on_postgresql(monkeypatch):
         if request.url.path == "/fabric/admin/workspaces":
             return httpx.Response(200, json=workspaces)
         if request.url.path == "/fabric/workspaces" and request.method == "POST":
-            workspaces.append({**json.loads(request.content), "is_active": True})
+            payload = json.loads(request.content)
+            assert payload.pop("actor_id") == admin
+            workspaces.append({**payload, "is_active": True})
             return httpx.Response(200, json={"status": "OK"})
         if request.url.path == "/fabric/admin/workspaces/WS_MANAGED/access":
-            assert json.loads(request.content) == {"user_id": auditor, "role": "Auditor", "active": True}
+            assert json.loads(request.content) == {"user_id": auditor, "role": "Auditor", "active": True, "reason": "AUDIT_MANDATE", "actor_id": admin}
             members.append({"workspace_id": "WS_MANAGED", "user_id": auditor, "role": "Auditor",
                             "status": "ACTIVE", "assigned_at": "2026-11-27T00:00:00Z"})
             return httpx.Response(200, json={"status": "OK"})
@@ -64,11 +70,11 @@ def test_private_history_on_postgresql(monkeypatch):
             if request.method == "GET":
                 return httpx.Response(200, json={"owner_id": alice, "members": members})
             payload = json.loads(request.content)
-            assert payload == {"manager_id": alice, "user_id": bob, "role": "Document Manager"}
+            assert payload == {"manager_id": alice, "user_id": bob, "role": "Document Manager", "reason": "RESPONSIBILITY_CHANGE"}
             members.append({"workspace_id": "WS_MANAGED", "user_id": bob, "role": payload["role"], "status": "ACTIVE"})
             return httpx.Response(200, json={"status": "OK"})
         if request.url.path == "/fabric/workspaces/WS_MANAGED/members/revoke":
-            assert json.loads(request.content) == {"manager_id": alice, "user_id": bob}
+            assert json.loads(request.content) == {"manager_id": alice, "user_id": bob, "reason": "OFFBOARDING"}
             members[-1]["status"] = "REVOKED"
             return httpx.Response(200, json={"status": "OK"})
         if request.url.path == "/fabric/workspaces":
@@ -84,8 +90,24 @@ def test_private_history_on_postgresql(monkeypatch):
                 return httpx.Response(200, json=[{"workspace_id": "WS_TEST", "name": "Finance", "role": auditor_role}])
             assert user == bob
             return httpx.Response(200, json=[
-                {"workspace_id": "WS_TEST", "name": "Finance", "role": "End User"},
+                {"workspace_id": "WS_TEST", "name": "Finance", "role": bob_role},
             ] if bob in access else [])
+        if request.url.path.startswith("/fabric/audit/case-events/"):
+            if not anchors_online:
+                return httpx.Response(502)
+            event_id = request.url.path.rsplit("/", 1)[-1]
+            anchor = case_anchors.setdefault(event_id, {
+                **json.loads(request.content), "event_id": event_id, "tx_id": "case-tx",
+            })
+            return httpx.Response(200, json=anchor)
+        if request.url.path.startswith("/fabric/audit/workspaces/"):
+            case_id = request.url.path.split("/")[-2]
+            return httpx.Response(200, json=[anchor for anchor in case_anchors.values() if anchor["case_id"] == case_id])
+        if request.url.path.startswith("/fabric/documents/DOC_HISTORY/versions/"):
+            return httpx.Response(200, json={
+                "doc_id": "DOC_HISTORY", "workspace_id": "WS_TEST", "version": request.url.path.rsplit("/", 1)[-1],
+                "status": doc_status if request.url.path.endswith("/1") else "PENDING", "author_id": bob,
+            })
         if request.url.path.startswith("/fabric/audit/queries/"):
             query_id = request.url.path.split("/")[-2]
             if request.method == "POST":
@@ -101,7 +123,7 @@ def test_private_history_on_postgresql(monkeypatch):
             return httpx.Response(200, json={"allowed": request.url.params["user_id"] in access})
         assert request.url.path == "/fabric/documents/DOC_HISTORY"
         return httpx.Response(200, json={
-            "doc_id": "DOC_HISTORY", "workspace_id": "WS_TEST", "version": "1",
+            "doc_id": "DOC_HISTORY", "workspace_id": "WS_TEST", "version": doc_version,
             "status": doc_status, "merkle_format": FORMAT, "merkle_root": "a" * 64,
             "chunk_count": 1,
         })
@@ -158,14 +180,14 @@ def test_private_history_on_postgresql(monkeypatch):
         assert [item["workspace_id"] for item in first.get("/workspaces").json()] == ["WS_TEST", "WS_MANAGED"]
         member_path = "/workspaces/WS_MANAGED/members"
         assert second.get(member_path).status_code == 403
-        assert second.put(member_path, json={"user_id": bob, "role": "End User"}).status_code == 403
+        assert second.put(member_path, json={"user_id": bob, "role": "End User", "reason": "RESPONSIBILITY_CHANGE"}).status_code == 403
         assert alice not in first.get(member_path).json()["available_accounts"]
-        assert first.put(member_path, json={"user_id": "unknown", "role": "End User"}).status_code == 422
-        assert first.put(member_path, json={"user_id": bob, "role": "Auditor"}).status_code == 422
-        assert first.put(member_path, json={"user_id": bob, "role": "Document Manager"}).json()["status"] == "ACTIVE"
+        assert first.put(member_path, json={"user_id": "unknown", "role": "End User", "reason": "RESPONSIBILITY_CHANGE"}).status_code == 422
+        assert first.put(member_path, json={"user_id": bob, "role": "Auditor", "reason": "RESPONSIBILITY_CHANGE"}).status_code == 422
+        assert first.put(member_path, json={"user_id": bob, "role": "Document Manager", "reason": "RESPONSIBILITY_CHANGE"}).json()["status"] == "ACTIVE"
         assert first.get(member_path).json()["members"][-1]["role"] == "Document Manager"
-        assert first.post(f"{member_path}/revoke", json={"user_id": alice}).status_code == 403
-        assert first.post(f"{member_path}/revoke", json={"user_id": bob}).json()["status"] == "REVOKED"
+        assert first.post(f"{member_path}/revoke", json={"user_id": alice, "reason": "OFFBOARDING"}).status_code == 403
+        assert first.post(f"{member_path}/revoke", json={"user_id": bob, "reason": "OFFBOARDING"}).json()["status"] == "REVOKED"
         assert first.get(member_path).json()["members"][-1]["status"] == "REVOKED"
         assert [row["workspace_id"] for row in second.get("/workspaces", params={"user_id": alice}).json()] == ["WS_TEST"]
         assert first.post(chat_path, headers={"Origin": "https://other.example"}, json={"question": "Blocked write"}).status_code == 403
@@ -247,7 +269,7 @@ def test_private_history_on_postgresql(monkeypatch):
         assert "Private" not in reports.text and "Follow-up" not in reports.text and alice not in reports.text
 
         admin_access = "/admin/workspaces/WS_MANAGED/access"
-        change = {"user_id": auditor, "role": "Auditor", "active": True}
+        change = {"user_id": auditor, "role": "Auditor", "active": True, "reason": "AUDIT_MANDATE"}
         assert first.put(admin_access, json=change).status_code == 403
         assert administrator.put(admin_access, json=change).status_code == 200
         assert administrator.get(admin_access).json()["auditors"][0]["user_id"] == auditor
@@ -266,11 +288,56 @@ def test_private_history_on_postgresql(monkeypatch):
             db.execute("UPDATE answer_reports SET reported_at = now() - interval '3 days' WHERE query_id = %s", (recent_query,))
         assert administrator.get("/admin/report-alerts").json()[0]["workspace_id"] == "WS_TEST"
         status_path = f"{reports_endpoint}/{recent_query}"
-        assert first.patch(status_path, json={"status": "UNDER_REVIEW"}).status_code == 403
-        assert added_user.patch(status_path, json={"status": "RESOLVED"}).status_code == 409
-        assert added_user.patch(status_path, json={"status": "UNDER_REVIEW", "note": "Checking version"}).status_code == 200
-        assert added_user.patch(status_path, json={"status": "RESOLVED", "note": "Checked"}).status_code == 200
+        assert first.patch(status_path, json={"action": "TAKE_OWNERSHIP"}).status_code == 403
+        assert added_user.patch(status_path, json={"action": "TAKE_OWNERSHIP"}).json()["anchor_confirmed"]
+        assert added_user.patch(status_path, json={"action": "CLOSE_REVOKED", "doc_id": "DOC_HISTORY",
+                                                 "version": 1, "note": "Checked"}).status_code == 409
+        bob_role = "Document Manager"
+        assert added_user.patch(status_path, json={
+            "action": "REQUEST_CORRECTION", "doc_id": "DOC_HISTORY", "version": 1,
+            "assignee": bob, "note": "Update the policy",
+        }).status_code == 200
+        assert len(second.get("/workspaces/WS_TEST/corrections").json()) == 1
+        assert second.patch(status_path, json={"action": "LINK_VERSION", "version": 2}).json()["status"] == "VERSION_LINKED"
+        proof_id = str(uuid4())
+        payload = {"action": "CLOSE_UPDATED", "proof_query_id": proof_id, "note": "Version verified"}
+        assert added_user.patch(status_path, json=payload).status_code == 409
+        doc_version = "2"
+        manifest = fabric.get("http://fabric.test/fabric/documents/DOC_HISTORY").json()
+        proof = {
+            "query_id": proof_id, "status": "ANSWERED",
+            "cited_sources": [{"doc_id": "DOC_HISTORY", "version": 2}],
+            "chunks_sent_to_llm": [{"doc_id": "DOC_HISTORY", "version": 2, "merkle_verified": True,
+                                    "fabric_state_sha256": app.sha256_hex(app.canonical_bytes(manifest))}],
+        }
+        store.save_query_audit("WS_TEST", proof)
+        assert added_user.patch(status_path, json=payload).status_code == 409
+        query_anchors[proof_id] = {
+            "query_id": proof_id, "workspace_id": "WS_TEST",
+            "log_sha256": app.sha256_hex(app.canonical_bytes(proof)), "tx_id": "proof-tx",
+        }
+        anchors_online = False
+        assert added_user.patch(status_path, json=payload).json()["status"] == "CLOSURE_PENDING"
+        assert added_user.get(status_path).json()["review_status"] == "UNDER_REVIEW"
+        anchors_online = True
+        assert added_user.post(f"{status_path}/retry-anchor").json()["anchor_confirmed"]
+        closed = added_user.get(status_path).json()
+        assert closed["review_status"] == "RESOLVED"
+        assert [event["evidence"]["action"] for event in closed["events"]] == [
+            "TAKE_OWNERSHIP", "REQUEST_CORRECTION", "LINK_VERSION", "CLOSE_UPDATED",
+        ]
+        assert all(event["fabric_tx_id"] == "case-tx" for event in closed["events"])
         assert administrator.get("/admin/report-alerts").json() == []
+
+        auditor_role = "Auditor"
+        result = added_user.get(f"{status_path}/verify")
+        assert [event["status"] for event in result.json()["events"]] == ["VERIFIED"] * 4
+        assert added_user.get(status_path).status_code == 403
+        assert "Update the policy" not in result.text and "Version verified" not in result.text
+        with store.connect() as db:
+            db.execute("DELETE FROM correction_case_events WHERE query_id = %s AND revision = 2", (recent_query,))
+        checked = added_user.get(f"{status_path}/verify").json()["events"]
+        assert any(event["status"] == "MISSING_LOG" for event in checked)
 
         doc_status = "REVOKED"
         hidden = first.get(detail).json()["turns"][0]["answer"]

@@ -58,6 +58,16 @@ CREATE TABLE IF NOT EXISTS answer_reports (
 ALTER TABLE answer_reports ADD COLUMN IF NOT EXISTS review_status text NOT NULL DEFAULT 'OPEN';
 ALTER TABLE answer_reports ADD COLUMN IF NOT EXISTS review_note text NOT NULL DEFAULT '';
 ALTER TABLE answer_reports ADD COLUMN IF NOT EXISTS reviewed_at timestamptz;
+ALTER TABLE answer_reports ADD COLUMN IF NOT EXISTS correction_case jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE answer_reports ADD COLUMN IF NOT EXISTS case_revision int NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS correction_case_events (
+    event_id uuid PRIMARY KEY,
+    query_id uuid NOT NULL REFERENCES answer_reports(query_id),
+    revision int NOT NULL,
+    evidence jsonb NOT NULL,
+    fabric_tx_id text,
+    UNIQUE (query_id, revision)
+);
 CREATE INDEX IF NOT EXISTS answer_reports_by_workspace ON answer_reports (workspace_id, reported_at DESC);
 CREATE TABLE IF NOT EXISTS conversations (
     id uuid PRIMARY KEY,
@@ -258,14 +268,12 @@ class HistoryStore:
                 SELECT c.id, c.title, COALESCE(jsonb_agg(
                     jsonb_build_object(
                         'id', t.id, 'question', t.question, 'answer',
-                        t.response || jsonb_build_object('reported', EXISTS (
-                            SELECT 1 FROM answer_reports r
-                            WHERE r.workspace_id = c.workspace_id
-                              AND r.query_id = (t.response->>'query_id')::uuid
-                        ))
+                        t.response || jsonb_build_object('reported', r.query_id IS NOT NULL, 'report_status', r.review_status)
                     ) ORDER BY t.id
                 ) FILTER (WHERE t.id IS NOT NULL), '[]'::jsonb) AS turns
                 FROM conversations c LEFT JOIN conversation_turns t ON t.conversation_id = c.id
+                LEFT JOIN answer_reports r ON r.workspace_id = c.workspace_id
+                    AND r.query_id = (t.response->>'query_id')::uuid
                 WHERE c.owner_user_id = %s AND c.workspace_id = %s AND c.id = %s
                 GROUP BY c.id, c.title
             """, (user_id, workspace_id, conversation_id)).fetchone()
@@ -297,7 +305,7 @@ class HistoryStore:
     def list_answer_reports(self, workspace_id: str, doc_id: str | None, version: str | None) -> list[dict]:
         with self.connect() as db:
             return db.execute("""
-                SELECT report.query_id, report.reason, report.reported_at, report.review_status, report.review_note, report.reviewed_at, audit.evidence->'cited_sources' AS sources
+                SELECT report.query_id, report.reason, report.reported_at, report.review_status, report.review_note, report.reviewed_at, report.correction_case, report.case_revision, audit.evidence->'cited_sources' AS sources
                 FROM answer_reports report JOIN rag_query_audit audit USING (query_id, workspace_id)
                 WHERE report.workspace_id = %s AND (%s::text IS NULL OR EXISTS (
                     SELECT 1 FROM jsonb_array_elements(COALESCE(audit.evidence->'cited_sources', '[]')) source
@@ -306,14 +314,55 @@ class HistoryStore:
                 ORDER BY report.reported_at DESC LIMIT 100
             """, (workspace_id, doc_id, doc_id, version)).fetchall()
 
-    def update_answer_report(self, workspace_id: str, query_id: UUID, status: str, note: str):
+    def get_correction_case(self, workspace_id, query_id):
+        with self.connect() as db:
+            row = db.execute("""
+                SELECT r.query_id, r.correction_case, r.case_revision, r.review_status,
+                    q.evidence->'cited_sources' AS sources
+                FROM answer_reports r JOIN rag_query_audit q USING (query_id, workspace_id)
+                WHERE r.workspace_id = %s AND r.query_id = %s
+            """, (workspace_id, query_id)).fetchone()
+            if row:
+                row["events"] = db.execute("""
+                    SELECT evidence, fabric_tx_id FROM correction_case_events WHERE query_id = %s ORDER BY revision
+                """, (query_id,)).fetchall()
+            return row
+
+    def assigned_corrections(self, workspace_id, assignee):
         with self.connect() as db:
             return db.execute("""
-                UPDATE answer_reports SET review_status = %s, review_note = %s, reviewed_at = now()
-                WHERE workspace_id = %s AND query_id = %s
-                  AND review_status = CASE WHEN %s = 'UNDER_REVIEW' THEN 'OPEN' ELSE 'UNDER_REVIEW' END
+                SELECT query_id, correction_case - 'closure_note' AS correction_case
+                FROM answer_reports WHERE workspace_id = %s AND correction_case->>'assignee' = %s
+                ORDER BY reported_at DESC LIMIT 100
+            """, (workspace_id, assignee)).fetchall()
+
+    def save_case_transition(self, workspace_id, query_id, revision, state, evidence):
+        with self.connect() as db:
+            updated = db.execute("""
+                UPDATE answer_reports SET correction_case = %s, case_revision = case_revision + 1,
+                    review_status = 'UNDER_REVIEW', reviewed_at = now()
+                WHERE workspace_id = %s AND query_id = %s AND case_revision = %s AND review_status <> 'RESOLVED'
                 RETURNING query_id
-            """, (status, note, workspace_id, query_id, status)).fetchone()
+            """, (Jsonb(state), workspace_id, query_id, revision)).fetchone()
+            if not updated:
+                return False
+            db.execute("""
+                INSERT INTO correction_case_events (event_id, query_id, revision, evidence)
+                VALUES (%s, %s, %s, %s)
+            """, (evidence["event_id"], query_id, revision + 1, Jsonb(evidence)))
+            return True
+
+    def confirm_case_anchor(self, query_id, event_id, tx_id, closure=False):
+        with self.connect() as db:
+            db.execute("""
+                UPDATE correction_case_events SET fabric_tx_id = %s WHERE event_id = %s AND query_id = %s
+            """, (tx_id, event_id, query_id))
+            if closure:
+                db.execute("""
+                    UPDATE answer_reports SET review_status = 'RESOLVED',
+                        correction_case = correction_case || '{"status":"RESOLVED"}'::jsonb
+                    WHERE query_id = %s AND correction_case->>'status' = 'CLOSURE_PENDING'
+                """, (query_id,))
 
     def report_alerts(self, workspace_id: str | None = None) -> list[dict]:
         with self.connect() as db:

@@ -122,7 +122,9 @@ def fabric_get_document_history(doc_id: str) -> list:
     return _query("document_registry", "GetDocumentHistory", [doc_id])
 
 
-def fabric_create_workspace(workspace_id: str, name: str, owner_id: str) -> dict:
+def fabric_create_workspace(workspace_id: str, name: str, owner_id: str, actor: str = "") -> dict:
+    if actor:
+        return _invoke("workspace_governance", "CreateWorkspaceWithHistory", [workspace_id, name, owner_id, actor])
     return _invoke("workspace_governance", "CreateWorkspace", [workspace_id, name, owner_id])
 
 
@@ -220,3 +222,24 @@ def fabric_manage_workspace_access(workspace_id: str, user_id: str, role: str, a
     if role == "Workspace Manager":
         return _invoke("workspace_governance", "ReplaceWorkspaceManager", [workspace_id, user_id])
     return _invoke("workspace_governance", "SetWorkspaceAuditor", [workspace_id, user_id, str(active).lower()])
+
+
+def fabric_change_workspace_role(workspace_id: str, actor: str, user_id: str, operation: str, role: str, reason: str):
+    return _invoke("workspace_governance", "ChangeWorkspaceRole", [workspace_id, actor, user_id, operation, role, reason])
+
+
+def fabric_list_role_history(workspace_id: str):
+    return _query("workspace_governance", "ListRoleHistory", [workspace_id])
+
+
+def fabric_anchor_case_event(event_id: str, workspace_id: str, case_id: str, digest: str):
+    _invoke("audit_registry", "AnchorCaseEvent", [event_id, workspace_id, case_id, digest])
+    return fabric_get_case_event_anchor(event_id)
+
+
+def fabric_get_case_event_anchor(event_id: str):
+    return _query("audit_registry", "GetCaseEventAnchor", [event_id])
+
+
+def fabric_list_case_event_anchors(workspace_id: str, case_id: str):
+    return _query("audit_registry", "ListCaseEventAnchors", [workspace_id, case_id])

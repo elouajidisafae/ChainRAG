@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { ShieldCheck } from 'lucide-react';
+import { CorrectionAudit } from './CorrectionAudit';
 import { QueryAuditLookup } from './QueryAuditLookup';
 import { AuditReceiptCheck } from './AuditReceiptCheck';
 
@@ -158,6 +159,7 @@ export function DocumentAudit({ workspace, onBusy }: { workspace: string; onBusy
         <details className="audit-proof"><summary>Signed JSON</summary><pre>{JSON.stringify(envelope, null, 2)}</pre></details>
       </section>}
       <QueryAuditLookup workspace={workspace} />
+      <CorrectionAudit workspace={workspace} />
       <AuditReceiptCheck workspace={workspace} disabled={pending} onBusy={(busy) => {
         setPending(busy);
         onBusy(busy);

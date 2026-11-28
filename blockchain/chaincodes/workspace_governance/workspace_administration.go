@@ -7,32 +7,43 @@ import (
 	"github.com/hyperledger/fabric-contract-api-go/contractapi"
 )
 
-func (s *SmartContract) adminWorkspace(ctx contractapi.TransactionContextInterface, workspaceID string) (*Workspace, error) {
+func requireWorkspaceAdmin(ctx contractapi.TransactionContextInterface) error {
 	identity := ctx.GetClientIdentity()
 	msp, err := identity.GetMSPID()
 	if err != nil || msp != "Org1MSP" {
-		return nil, fmt.Errorf("Org1 administrator required")
+		return fmt.Errorf("Org1 administrator required")
 	}
 	cert, err := identity.GetX509Certificate()
 	if err != nil || cert == nil {
-		return nil, fmt.Errorf("administrator certificate required")
+		return fmt.Errorf("administrator certificate required")
 	}
 	for _, unit := range cert.Subject.OrganizationalUnit {
 		if unit == "admin" {
-			workspace, err := s.GetWorkspace(ctx, workspaceID)
-			if err != nil {
-				return nil, err
-			}
-			if !workspace.IsActive {
-				return nil, fmt.Errorf("active workspace required")
-			}
-			return workspace, nil
+			return nil
 		}
 	}
-	return nil, fmt.Errorf("administrator certificate required")
+	return fmt.Errorf("administrator certificate required")
+}
+
+func (s *SmartContract) adminWorkspace(ctx contractapi.TransactionContextInterface, workspaceID string) (*Workspace, error) {
+	if err := requireWorkspaceAdmin(ctx); err != nil {
+		return nil, err
+	}
+	workspace, err := s.GetWorkspace(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	if !workspace.IsActive {
+		return nil, fmt.Errorf("active workspace required")
+	}
+	return workspace, nil
 }
 
 func (s *SmartContract) ReplaceWorkspaceManager(ctx contractapi.TransactionContextInterface, workspaceID, userID string) error {
+	return s.replaceWorkspaceManager(ctx, workspaceID, userID, "", "LEGACY")
+}
+
+func (s *SmartContract) replaceWorkspaceManager(ctx contractapi.TransactionContextInterface, workspaceID, userID, actor, reason string) error {
 	workspace, err := s.adminWorkspace(ctx, workspaceID)
 	if err != nil {
 		return err
@@ -47,10 +58,10 @@ func (s *SmartContract) ReplaceWorkspaceManager(ctx contractapi.TransactionConte
 	if member != nil && member.Status == "ACTIVE" && member.Role != "Workspace Manager" {
 		return fmt.Errorf("the account already has a different workspace role")
 	}
-	if err := s.RevokeMember(ctx, workspaceID, workspace.OwnerID); err != nil {
+	if err := s.revokeMember(ctx, workspaceID, workspace.OwnerID, actor, reason); err != nil {
 		return err
 	}
-	if err := s.AddMember(ctx, workspaceID, userID, "Workspace Manager"); err != nil {
+	if err := s.addMember(ctx, workspaceID, userID, "Workspace Manager", actor, reason); err != nil {
 		return err
 	}
 	workspace.OwnerID = userID
@@ -62,6 +73,10 @@ func (s *SmartContract) ReplaceWorkspaceManager(ctx contractapi.TransactionConte
 }
 
 func (s *SmartContract) SetWorkspaceAuditor(ctx contractapi.TransactionContextInterface, workspaceID, userID string, active bool) error {
+	return s.setWorkspaceAuditor(ctx, workspaceID, userID, "", "LEGACY", active)
+}
+
+func (s *SmartContract) setWorkspaceAuditor(ctx contractapi.TransactionContextInterface, workspaceID, userID, actor, reason string, active bool) error {
 	workspace, err := s.adminWorkspace(ctx, workspaceID)
 	if err != nil {
 		return err
@@ -80,10 +95,10 @@ func (s *SmartContract) SetWorkspaceAuditor(ctx contractapi.TransactionContextIn
 			}
 			return fmt.Errorf("the account already has a different workspace role")
 		}
-		return s.AddMember(ctx, workspaceID, userID, "Auditor")
+		return s.addMember(ctx, workspaceID, userID, "Auditor", actor, reason)
 	}
 	if member == nil || member.Role != "Auditor" {
 		return fmt.Errorf("auditor membership required")
 	}
-	return s.RevokeMember(ctx, workspaceID, userID)
+	return s.revokeMember(ctx, workspaceID, userID, actor, reason)
 }

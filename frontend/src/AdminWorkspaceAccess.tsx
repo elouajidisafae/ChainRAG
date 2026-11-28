@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import { RoleHistory, roleReasons } from './RoleHistory';
 import { WorkspaceDialog } from './WorkspaceDialog';
 
 type Role = 'Workspace Manager' | 'Auditor';
@@ -15,12 +16,14 @@ export function AdminWorkspaceAccess({ workspace, name, onClose, onChanged, onBu
 }) {
   const [access, setAccess] = useState<Access>();
   const [account, setAccount] = useState('');
+  const [reason, setReason] = useState('');
   const [role, setRole] = useState<Role>('Auditor');
   const [pending, setPending] = useState(false);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [remove, setRemove] = useState('');
+  const [removalReason, setRemovalReason] = useState('');
   const endpoint = `/api/admin/workspaces/${encodeURIComponent(workspace)}/access`;
 
   useEffect(() => {
@@ -34,7 +37,8 @@ export function AdminWorkspaceAccess({ workspace, name, onClose, onChanged, onBu
   }, [endpoint, revision]);
 
   async function change(user: string, selectedRole: Role, active: boolean) {
-    if (pending || !user) return;
+    const decisionReason = active ? reason : removalReason;
+    if (pending || !user || !decisionReason) return;
     setPending(true);
     onBusy(true);
     setError('');
@@ -42,7 +46,7 @@ export function AdminWorkspaceAccess({ workspace, name, onClose, onChanged, onBu
     try {
       const response = await fetch(endpoint, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: user, role: selectedRole, active }),
+        body: JSON.stringify({ user_id: user, role: selectedRole, active, reason: decisionReason }),
       });
       if (!response.ok) throw new Error(response.status === 409
         ? 'Fabric rejected this assignment. Check the existing workspace role or deployed chaincode.'
@@ -50,6 +54,7 @@ export function AdminWorkspaceAccess({ workspace, name, onClose, onChanged, onBu
       setNotice(active ? `${user} is now ${selectedRole}.` : `Audit access removed for ${user}.`);
       setRemove('');
       setAccount('');
+      setReason('');
       onChanged(selectedRole === 'Workspace Manager' ? user : undefined);
       setRevision(value => value + 1);
     } catch (failure) {
@@ -83,8 +88,12 @@ export function AdminWorkspaceAccess({ workspace, name, onClose, onChanged, onBu
         </select></label>
         <p className="source-meta">{role === 'Auditor' ? 'Can verify audit evidence for this workspace.'
           : 'Manages members and document reviews. Replacing the current manager removes their workspace access.'}</p>
+        <label>Reason<select required className="workspace-select" value={reason} disabled={pending} onChange={event => setReason(event.target.value)}>
+          <option value="">Select a reason</option>
+          {Object.entries(roleReasons).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+        </select></label>
         {account && <p className="source-meta"><strong>{account} → {role} → {name}</strong></p>}
-        <button className="upload-submit" disabled={!account || pending}>{role === 'Auditor' ? 'Grant audit access' : 'Replace manager'}</button>
+        <button className="upload-submit" disabled={!account || !reason || pending}>{role === 'Auditor' ? 'Grant audit access' : 'Replace manager'}</button>
       </form>
       <h3 className="audit-access-heading">Audit access</h3>
       {access.auditors.length === 0 ? <p className="source-meta">No audit assignments.</p>
@@ -96,11 +105,18 @@ export function AdminWorkspaceAccess({ workspace, name, onClose, onChanged, onBu
               {auditor.status === 'ACTIVE' ? 'Active' : 'Revoked'}
             </span></td>
             <td>{auditor.status === 'ACTIVE' && (remove === auditor.user_id
-              ? <div className="review-actions"><button className="outline-button revoke-action" disabled={pending}
+              ? <div className="review-actions">
+                <select aria-label="Audit access removal reason" className="workspace-select" value={removalReason} disabled={pending}
+                  onChange={event => setRemovalReason(event.target.value)}>
+                  <option value="">Select a reason</option><option value="AUDIT_MANDATE">Audit mandate</option>
+                  <option value="ACCESS_REVIEW">Access review</option><option value="OFFBOARDING">Offboarding</option>
+                </select>
+                <button className="outline-button revoke-action" disabled={pending || !removalReason}
                 onClick={() => void change(auditor.user_id, 'Auditor', false)}>Confirm removal</button>
                 <button className="outline-button" disabled={pending} onClick={() => setRemove('')}>Cancel</button></div>
-              : <button className="outline-button" disabled={pending} onClick={() => setRemove(auditor.user_id)}>Remove audit access</button>)}</td>
+              : <button className="outline-button" disabled={pending} onClick={() => { setRemove(auditor.user_id); setRemovalReason(''); }}>Remove audit access</button>)}</td>
           </tr>)}</tbody></table></div>}
     </>}
+    <RoleHistory workspace={workspace} revision={revision} />
   </WorkspaceDialog>;
 }

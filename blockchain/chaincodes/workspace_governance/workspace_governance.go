@@ -78,6 +78,13 @@ func (s *SmartContract) ListUserWorkspaces(ctx contractapi.TransactionContextInt
 }
 
 func (s *SmartContract) CreateWorkspace(ctx contractapi.TransactionContextInterface, workspaceID string, name string, ownerID string) error {
+	if err := requireWorkspaceAdmin(ctx); err != nil {
+		return err
+	}
+	return s.createWorkspace(ctx, workspaceID, name, ownerID, "")
+}
+
+func (s *SmartContract) createWorkspace(ctx contractapi.TransactionContextInterface, workspaceID, name, ownerID, actor string) error {
 	wsKey := fmt.Sprintf("WORKSPACE_%s", workspaceID)
 	existsBytes, err := ctx.GetStub().GetState(wsKey)
 	if err != nil {
@@ -123,6 +130,9 @@ func (s *SmartContract) CreateWorkspace(ctx contractapi.TransactionContextInterf
 		return err
 	}
 
+	if err := recordRoleChange(ctx, workspaceID, ownerID, actor, "", "Workspace Manager", "ONBOARDING"); err != nil {
+		return err
+	}
 	return ctx.GetStub().PutState(wsKey, wsJSON)
 }
 
@@ -161,20 +171,26 @@ func (s *SmartContract) ListWorkspaceMembers(ctx contractapi.TransactionContextI
 }
 
 func (s *SmartContract) SetManagedMember(ctx contractapi.TransactionContextInterface, workspaceID, managerID, userID, role string) error {
+	if err := requireWorkspaceAdmin(ctx); err != nil {
+		return err
+	}
 	if role != "Document Manager" && role != "End User" {
 		return fmt.Errorf("role non attribuable")
 	}
 	if err := s.checkManagedMember(ctx, workspaceID, managerID, userID); err != nil {
 		return err
 	}
-	return s.AddMember(ctx, workspaceID, userID, role)
+	return s.addMember(ctx, workspaceID, userID, role, managerID, "LEGACY")
 }
 
 func (s *SmartContract) RemoveManagedMember(ctx contractapi.TransactionContextInterface, workspaceID, managerID, userID string) error {
+	if err := requireWorkspaceAdmin(ctx); err != nil {
+		return err
+	}
 	if err := s.checkManagedMember(ctx, workspaceID, managerID, userID); err != nil {
 		return err
 	}
-	return s.RevokeMember(ctx, workspaceID, userID)
+	return s.revokeMember(ctx, workspaceID, userID, managerID, "LEGACY")
 }
 
 func (s *SmartContract) checkManagedMember(ctx contractapi.TransactionContextInterface, workspaceID, managerID, userID string) error {
@@ -210,6 +226,13 @@ func (s *SmartContract) checkManagedMember(ctx contractapi.TransactionContextInt
 }
 
 func (s *SmartContract) AddMember(ctx contractapi.TransactionContextInterface, workspaceID string, userID string, role string) error {
+	if err := requireWorkspaceAdmin(ctx); err != nil {
+		return err
+	}
+	return s.addMember(ctx, workspaceID, userID, role, "", "LEGACY")
+}
+
+func (s *SmartContract) addMember(ctx contractapi.TransactionContextInterface, workspaceID, userID, role, actor, reason string) error {
 	validRoles := map[string]bool{
 		"System Administrator": true,
 		"Workspace Manager":    true,
@@ -219,6 +242,21 @@ func (s *SmartContract) AddMember(ctx contractapi.TransactionContextInterface, w
 	}
 	if !validRoles[role] {
 		return fmt.Errorf("role non reconnu: %s", role)
+	}
+
+	old, err := s.readMember(ctx, workspaceID, userID)
+	if err != nil {
+		return err
+	}
+	previous := ""
+	if old != nil && old.Status == "ACTIVE" {
+		previous = old.Role
+	}
+	if previous == role {
+		return nil
+	}
+	if err := recordRoleChange(ctx, workspaceID, userID, actor, previous, role, reason); err != nil {
+		return err
 	}
 
 	txTimestamp, err := ctx.GetStub().GetTxTimestamp()
@@ -245,6 +283,13 @@ func (s *SmartContract) AddMember(ctx contractapi.TransactionContextInterface, w
 }
 
 func (s *SmartContract) RevokeMember(ctx contractapi.TransactionContextInterface, workspaceID string, userID string) error {
+	if err := requireWorkspaceAdmin(ctx); err != nil {
+		return err
+	}
+	return s.revokeMember(ctx, workspaceID, userID, "", "LEGACY")
+}
+
+func (s *SmartContract) revokeMember(ctx contractapi.TransactionContextInterface, workspaceID, userID, actor, reason string) error {
 	memberKey := fmt.Sprintf("MEMBER_%s_%s", workspaceID, userID)
 	memberJSON, err := ctx.GetStub().GetState(memberKey)
 	if err != nil {
@@ -259,6 +304,12 @@ func (s *SmartContract) RevokeMember(ctx contractapi.TransactionContextInterface
 		return err
 	}
 
+	if member.Status == "REVOKED" {
+		return nil
+	}
+	if err := recordRoleChange(ctx, workspaceID, userID, actor, member.Role, "", reason); err != nil {
+		return err
+	}
 	member.Status = "REVOKED"
 	updatedJSON, err := json.Marshal(member)
 	if err != nil {

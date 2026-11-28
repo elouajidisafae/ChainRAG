@@ -45,6 +45,7 @@ class WorkspacePayload(BaseModel):
     workspace_id: str
     name: str
     owner_id: str
+    actor_id: str = ""
 
 
 class MemberPayload(BaseModel):
@@ -140,7 +141,7 @@ def get_doc_history(doc_id: str):
 @app.post("/fabric/workspaces")
 def create_workspace(req: WorkspacePayload):
     try:
-        return fabric_client.fabric_create_workspace(req.workspace_id, req.name, req.owner_id)
+        return fabric_client.fabric_create_workspace(req.workspace_id, req.name, req.owner_id, req.actor_id)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -245,11 +246,13 @@ class ManagedMemberPayload(BaseModel):
     manager_id: str
     user_id: str
     role: str
+    reason: str = ""
 
 
 class RemoveManagedMemberPayload(BaseModel):
     manager_id: str
     user_id: str
+    reason: str = ""
 
 
 @app.get("/fabric/workspaces/{workspace_id}/members")
@@ -263,6 +266,8 @@ def list_workspace_members(workspace_id: str):
 @app.put("/fabric/workspaces/{workspace_id}/members")
 def set_managed_member(workspace_id: str, req: ManagedMemberPayload):
     try:
+        if req.reason:
+            return fabric_client.fabric_change_workspace_role(workspace_id, req.manager_id, req.user_id, "ASSIGN_MEMBER", req.role, req.reason)
         return fabric_client.fabric_set_managed_member(workspace_id, req.manager_id, req.user_id, req.role)
     except Exception as exc:
         raise HTTPException(400, detail=str(exc)) from exc
@@ -271,6 +276,8 @@ def set_managed_member(workspace_id: str, req: ManagedMemberPayload):
 @app.post("/fabric/workspaces/{workspace_id}/members/revoke")
 def remove_managed_member(workspace_id: str, req: RemoveManagedMemberPayload):
     try:
+        if req.reason:
+            return fabric_client.fabric_change_workspace_role(workspace_id, req.manager_id, req.user_id, "REMOVE_MEMBER", "", req.reason)
         return fabric_client.fabric_remove_managed_member(workspace_id, req.manager_id, req.user_id)
     except Exception as exc:
         raise HTTPException(400, detail=str(exc)) from exc
@@ -334,11 +341,57 @@ class WorkspaceAccessChange(BaseModel):
     user_id: str = Field(min_length=1, max_length=128)
     role: Literal["Workspace Manager", "Auditor"]
     active: bool = True
+    reason: str = ""
+    actor_id: str = ""
 
 
 @app.put("/fabric/admin/workspaces/{workspace_id}/access")
 def manage_workspace_access(workspace_id: str, req: WorkspaceAccessChange):
     try:
+        if req.actor_id:
+            operation = "REPLACE_MANAGER" if req.role == "Workspace Manager" else "GRANT_AUDITOR" if req.active else "REMOVE_AUDITOR"
+            return fabric_client.fabric_change_workspace_role(workspace_id, req.actor_id, req.user_id, operation, req.role, req.reason)
         return fabric_client.fabric_manage_workspace_access(workspace_id, req.user_id, req.role, req.active)
     except Exception as exc:
         raise HTTPException(409, "Fabric rejected the workspace assignment.") from exc
+
+
+@app.get("/fabric/workspaces/{workspace_id}/role-history")
+def workspace_role_history(workspace_id: str):
+    try:
+        return fabric_client.fabric_list_role_history(workspace_id)
+    except Exception as exc:
+        raise HTTPException(502, "Fabric role history is unavailable.") from exc
+
+
+class CaseEventPayload(BaseModel):
+    workspace_id: str
+    case_id: UUID
+    event_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@app.put("/fabric/audit/case-events/{event_id}")
+def anchor_case_event(event_id: UUID, req: CaseEventPayload):
+    try:
+        return fabric_client.fabric_anchor_case_event(str(event_id), req.workspace_id, str(req.case_id), req.event_sha256)
+    except Exception as exc:
+        raise HTTPException(502, "Fabric could not confirm the case event anchor.") from exc
+
+
+@app.get("/fabric/audit/case-events/{event_id}")
+def get_case_event_anchor(event_id: UUID):
+    try:
+        anchor = fabric_client.fabric_get_case_event_anchor(str(event_id))
+    except Exception as exc:
+        raise HTTPException(502, "Fabric case anchor lookup failed.") from exc
+    if anchor is None or anchor == "":
+        raise HTTPException(404, "Case event anchor not found.")
+    return anchor
+
+
+@app.get("/fabric/audit/workspaces/{workspace_id}/cases/{case_id}/anchors")
+def list_case_event_anchors(workspace_id: str, case_id: UUID):
+    try:
+        return fabric_client.fabric_list_case_event_anchors(workspace_id, str(case_id))
+    except Exception as exc:
+        raise HTTPException(502, "Fabric case anchor lookup failed.") from exc

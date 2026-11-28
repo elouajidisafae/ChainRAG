@@ -173,3 +173,93 @@ func main() {
 		log.Fatal(err)
 	}
 }
+
+type CaseEventAnchor struct {
+	EventID     string `json:"event_id"`
+	WorkspaceID string `json:"workspace_id"`
+	CaseID      string `json:"case_id"`
+	SHA256      string `json:"event_sha256"`
+	TxID        string `json:"tx_id"`
+}
+
+func (s *AuditRegistry) AnchorCaseEvent(ctx contractapi.TransactionContextInterface, eventID, workspaceID, caseID, digest string) (*CaseEventAnchor, error) {
+	msp, err := ctx.GetClientIdentity().GetMSPID()
+	if err != nil || msp != "Org1MSP" {
+		return nil, fmt.Errorf("Org1 administrator required")
+	}
+	cert, err := ctx.GetClientIdentity().GetX509Certificate()
+	if err != nil || cert == nil {
+		return nil, fmt.Errorf("Org1 administrator required")
+	}
+	admin := false
+	for _, ou := range cert.Subject.OrganizationalUnit {
+		if ou == "admin" {
+			admin = true
+		}
+	}
+	if !admin || !queryIDPattern.MatchString(caseID) || workspaceID == "" || !digestPattern.MatchString(digest) {
+		return nil, fmt.Errorf("invalid case anchor")
+	}
+	previous, err := s.GetCaseEventAnchor(ctx, eventID)
+	if err != nil {
+		return nil, err
+	}
+	if previous != nil {
+		if previous.WorkspaceID != workspaceID || previous.CaseID != caseID || previous.SHA256 != digest {
+			return nil, fmt.Errorf("case event already anchored with different evidence")
+		}
+		return previous, nil
+	}
+	anchor := &CaseEventAnchor{eventID, workspaceID, caseID, digest, ctx.GetStub().GetTxID()}
+	data, err := json.Marshal(anchor)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.GetStub().PutState("CASE_EVENT_"+eventID, data); err != nil {
+		return nil, err
+	}
+	index, err := ctx.GetStub().CreateCompositeKey("case_event_index", []string{workspaceID, caseID, eventID})
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.GetStub().PutState(index, data); err != nil {
+		return nil, err
+	}
+	return anchor, nil
+}
+
+func (s *AuditRegistry) GetCaseEventAnchor(ctx contractapi.TransactionContextInterface, eventID string) (*CaseEventAnchor, error) {
+	if !queryIDPattern.MatchString(eventID) {
+		return nil, fmt.Errorf("invalid event ID")
+	}
+	data, err := ctx.GetStub().GetState("CASE_EVENT_" + eventID)
+	if err != nil || data == nil {
+		return nil, err
+	}
+	var anchor CaseEventAnchor
+	if err := json.Unmarshal(data, &anchor); err != nil {
+		return nil, err
+	}
+	return &anchor, nil
+}
+
+func (s *AuditRegistry) ListCaseEventAnchors(ctx contractapi.TransactionContextInterface, workspaceID, caseID string) ([]CaseEventAnchor, error) {
+	iter, err := ctx.GetStub().GetStateByPartialCompositeKey("case_event_index", []string{workspaceID, caseID})
+	if err != nil {
+		return nil, err
+	}
+	defer iter.Close()
+	anchors := make([]CaseEventAnchor, 0)
+	for iter.HasNext() {
+		item, err := iter.Next()
+		if err != nil {
+			return nil, err
+		}
+		var anchor CaseEventAnchor
+		if err := json.Unmarshal(item.Value, &anchor); err != nil {
+			return nil, err
+		}
+		anchors = append(anchors, anchor)
+	}
+	return anchors, nil
+}

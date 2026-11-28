@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
+import { RoleHistory, roleReasons } from './RoleHistory';
 import { LoaderCircle, UserPlus, Users } from 'lucide-react';
 
 type Role = 'Document Manager' | 'End User';
@@ -20,8 +21,10 @@ export function WorkspaceMembers({ workspace, workspaceControl, onBusy }: {
 }) {
   const [directory, setDirectory] = useState<Directory | null>(null);
   const [account, setAccount] = useState('');
+  const [reason, setReason] = useState('');
   const [role, setRole] = useState<Role>('End User');
   const [pending, setPending] = useState(false);
+  const [removalReason, setRemovalReason] = useState('');
   const [confirmation, setConfirmation] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -48,7 +51,8 @@ export function WorkspaceMembers({ workspace, workspaceControl, onBusy }: {
   }, [base, revision]);
 
   async function changeMembership(userId: string, nextRole?: Role) {
-    if (!userId || pending) return;
+    const decisionReason = nextRole ? reason : removalReason;
+    if (!userId || !decisionReason || pending) return;
     setPending(true);
     onBusy(true);
     setError('');
@@ -56,7 +60,7 @@ export function WorkspaceMembers({ workspace, workspaceControl, onBusy }: {
     try {
       const response = await fetch(nextRole ? base : `${base}/revoke`, {
         method: nextRole ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(nextRole ? { user_id: userId, role: nextRole } : { user_id: userId }),
+        body: JSON.stringify(nextRole ? { user_id: userId, role: nextRole, reason: decisionReason } : { user_id: userId, reason: decisionReason }),
       });
       if (!response.ok) throw new Error(memberError(response.status));
       const result = await response.json();
@@ -66,6 +70,7 @@ export function WorkspaceMembers({ workspace, workspaceControl, onBusy }: {
       setNotice(nextRole ? `${userId} now has the ${nextRole} role.` : `Access removed for ${userId}.`);
       setConfirmation(null);
       setAccount('');
+      setReason('');
       setRevision((value) => value + 1);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not change this membership.');
@@ -100,7 +105,11 @@ export function WorkspaceMembers({ workspace, workspaceControl, onBusy }: {
               <option>End User</option>
               <option>Document Manager</option>
             </select></label>
-            <button className="upload-submit" disabled={pending || !account}>
+            <label>Reason<select required className="workspace-select" value={reason} disabled={pending} onChange={event => setReason(event.target.value)}>
+              <option value="">Select a reason</option>
+              {Object.entries(roleReasons).filter(([key]) => key !== 'AUDIT_MANDATE').map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+            </select></label>
+            <button className="upload-submit" disabled={pending || !account || !reason}>
               <UserPlus size={17} /> {pending ? 'Saving…' : 'Assign role'}
             </button>
           </form>
@@ -131,17 +140,23 @@ export function WorkspaceMembers({ workspace, workspaceControl, onBusy }: {
               </>}
               {member.can_manage && member.status === 'ACTIVE' && (
                 confirmation === member.user_id ? <div className="review-actions">
-                  <button className="outline-button revoke-action" disabled={pending}
+                  <select aria-label="Removal reason" className="workspace-select" value={removalReason} disabled={pending}
+                    onChange={event => setRemovalReason(event.target.value)}>
+                    <option value="">Select a reason</option><option value="OFFBOARDING">Offboarding</option>
+                    <option value="ACCESS_REVIEW">Access review</option>
+                  </select>
+                  <button className="outline-button revoke-action" disabled={pending || !removalReason}
                     onClick={() => void changeMembership(member.user_id)}>Confirm removal</button>
                   <button className="outline-button" disabled={pending} onClick={() => setConfirmation(null)}>Cancel</button>
                 </div> : <button className="outline-button" disabled={pending}
                   aria-label={`Remove access for ${member.user_id}`}
-                  onClick={() => setConfirmation(member.user_id)}>Remove access</button>
+                  onClick={() => { setConfirmation(member.user_id); setRemovalReason(''); }}>Remove access</button>
               )}
               </td>
             </tr>)}
           </tbody></table></div>}
         </section>
+        <div className="upload-card"><RoleHistory workspace={workspace} revision={revision} /></div>
       </>}
     </div>
   </main>;

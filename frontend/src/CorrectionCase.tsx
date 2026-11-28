@@ -1,0 +1,172 @@
+import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import { WorkspaceDialog } from './WorkspaceDialog';
+
+type CaseState = {
+  status?: string; owner?: string; assignee?: string; doc_id?: string; source_version?: number;
+  corrected_version?: number; request_note?: string; closure_note?: string; proof_query_id?: string;
+};
+type CaseDetails = {
+  query_id: string;
+  review_status?: string;
+  can_take_ownership?: boolean;
+  correction_case: CaseState;
+  sources?: { doc_id: string; version: number }[];
+  events?: { evidence: { event_id: string; action: string; actor_id: string; occurred_at: string }; fabric_tx_id: string | null }[];
+};
+
+export function CorrectionCase({ workspace, queryId, manager, userId, onBusy, onClose, onChanged }: {
+  workspace: string; queryId: string; manager: boolean; userId?: string | null;
+  onBusy: (busy: boolean) => void; onClose: () => void; onChanged: () => void;
+}) {
+  const [details, setDetails] = useState<CaseDetails>();
+  const [assignees, setAssignees] = useState<string[]>([]);
+  const [sourceIndex, setSourceIndex] = useState('0');
+  const [assignee, setAssignee] = useState('');
+  const [note, setNote] = useState('');
+  const [version, setVersion] = useState('');
+  const [proof, setProof] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [revision, setRevision] = useState(0);
+  const base = `/api/workspaces/${encodeURIComponent(workspace)}`;
+  const url = `${base}/answer-reports/${encodeURIComponent(queryId)}`;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(url, { signal: controller.signal }).then(response => {
+      if (!response.ok) throw new Error('Could not load the correction case.');
+      return response.json();
+    }).then(value => { if (!controller.signal.aborted) setDetails(value); })
+      .catch(() => { if (!controller.signal.aborted) setError('Could not load the correction case.'); });
+    if (manager) {
+      fetch(`${base}/members`, { signal: controller.signal }).then(response => response.ok ? response.json() : null)
+        .then(directory => {
+          if (!controller.signal.aborted && directory)
+            setAssignees(directory.members.filter((member: { status: string; role: string }) =>
+              member.status === 'ACTIVE' && member.role === 'Document Manager').map((member: { user_id: string }) => member.user_id));
+        }).catch(() => {});
+    }
+    return () => controller.abort();
+  }, [url, base, manager, revision]);
+
+  const state = details?.correction_case;
+  const source = details?.sources?.[Number(sourceIndex)];
+  const waiting = details?.events?.some(event => !event.fabric_tx_id);
+  const isOwner = manager && Boolean(state?.owner) && state?.owner === userId;
+  const closed = details?.review_status === 'RESOLVED';
+
+  async function update(action: string, payload: Record<string, unknown> = {}) {
+    if (pending) return;
+    setError('');
+    setPending(true);
+    onBusy(true);
+    try {
+      const retry = action === 'RETRY';
+      const response = await fetch(retry ? `${url}/retry-anchor` : url, retry ? { method: 'POST' } : {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, ...payload }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Could not update the correction case.');
+      if (!result.anchor_confirmed) setError('The change was saved. Its Fabric anchor is pending.');
+      setNote('');
+      setRevision(value => value + 1);
+      onChanged();
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : 'Could not update the correction case.');
+    } finally {
+      setPending(false);
+      onBusy(false);
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const action = ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value;
+    if (action === 'REQUEST_CORRECTION' || action === 'CLOSE_REVOKED') {
+      if (source) void update(action, { doc_id: source.doc_id, version: source.version, assignee, note });
+    } else if (action === 'CLOSE_UPDATED') {
+      void update(action, { proof_query_id: proof, note });
+    }
+  }
+
+  return <WorkspaceDialog label="Correction case" busy={pending} onClose={onClose}>
+    <div className="version-heading"><h3>Correction case</h3><button className="outline-button" disabled={pending} onClick={onClose}>Close</button></div>
+    <p className="source-meta">Query ID <code>{queryId}</code></p>
+    {error && <p className="error" role="alert">{error}</p>}
+    {state && <>
+      <dl className="version-evidence">
+        <div><dt>Status</dt><dd>{closed ? 'Resolved' : state.status?.toLowerCase().replaceAll('_', ' ') ?? 'Open'}</dd></div>
+        {state.owner && <div><dt>Case owner</dt><dd>{state.owner}</dd></div>}
+        {state.doc_id && <div><dt>Document</dt><dd>{state.doc_id} · Version {state.source_version}</dd></div>}
+        {state.assignee && <div><dt>Assigned to</dt><dd>{state.assignee}</dd></div>}
+        {state.corrected_version && <div><dt>Corrected version</dt><dd>{state.corrected_version}</dd></div>}
+        {state.request_note && <div><dt>Correction request</dt><dd>{state.request_note}</dd></div>}
+        {state.closure_note && <div><dt>Closure note</dt><dd>{state.closure_note}</dd></div>}
+        {state.proof_query_id && <div><dt>Verification query</dt><dd><code>{state.proof_query_id}</code></dd></div>}
+      </dl>
+      {manager && !closed && state.status !== 'CLOSURE_PENDING' && details?.can_take_ownership && <button className="upload-submit" disabled={pending} onClick={() => void update('TAKE_OWNERSHIP')}>Take ownership</button>}
+      {isOwner && !closed && state.status !== 'CLOSURE_PENDING' && state.status !== 'RESOLVED' && <form className="upload-form review-form" onSubmit={submit}>
+        <label>Cited version<select className="workspace-select" value={sourceIndex} onChange={event => setSourceIndex(event.target.value)}>
+          {details?.sources?.map((entry, index) => <option key={index} value={index}>{entry.doc_id} · Version {entry.version}</option>)}
+        </select></label>
+        <label>Document Manager<select className="workspace-select" value={assignee} onChange={event => setAssignee(event.target.value)}>
+          <option value="">Select an assignee</option>{assignees.map(user => <option key={user}>{user}</option>)}
+        </select></label>
+        {state.status === 'VERSION_LINKED' && <label>Anchored verification Query ID<input value={proof} onChange={event => setProof(event.target.value)} /></label>}
+        <label>Decision note<textarea rows={3} maxLength={1000} value={note} onChange={event => setNote(event.target.value)} /></label>
+        <div className="review-actions">
+          <button className="upload-submit" value="REQUEST_CORRECTION" disabled={pending || !source || !assignee || !note.trim()}>Request a correction</button>
+          {state.status === 'VERSION_LINKED' && <button className="outline-button" value="CLOSE_UPDATED" disabled={pending || !proof.trim() || !note.trim()}>Close as source updated</button>}
+          <button className="outline-button" value="CLOSE_REVOKED" disabled={pending || !source || !note.trim()}>Close as source revoked</button>
+        </div>
+      </form>}
+      {!manager && ['CORRECTION_REQUESTED', 'VERSION_LINKED'].includes(state.status ?? '') && <form className="upload-form review-form" onSubmit={event => {
+        event.preventDefault(); void update('LINK_VERSION', { version: Number(version) });
+      }}>
+        <label>Version already submitted<input type="number" min={(state.source_version ?? 0) + 1}
+          required value={version} onChange={event => setVersion(event.target.value)} /></label>
+        <button className="upload-submit" disabled={pending || !version}>Link submitted version</button>
+      </form>}
+      {details?.events && details.events.length > 0 && <section className="role-history" aria-label="Case evidence">
+        <h3>Case evidence</h3>
+        <ul className="document-rows">{details.events.map(event => <li className="document-row" key={event.evidence.event_id}>
+          <div><strong>{event.evidence.action.toLowerCase().replaceAll('_', ' ')}</strong>
+            <p className="source-meta">{event.evidence.actor_id} · {new Date(event.evidence.occurred_at).toLocaleString('en-GB')}</p></div>
+          {event.fabric_tx_id ? <code>{event.fabric_tx_id}</code> : <span className="table-status table-status-pending">Pending anchor</span>}
+        </li>)}</ul>
+        {manager && waiting && <button className="outline-button" disabled={pending} onClick={() => void update('RETRY')}>Retry Fabric anchor</button>}
+      </section>}
+    </>}
+  </WorkspaceDialog>;
+}
+
+export function CorrectionRequests({ workspace, onBusy }: { workspace: string; onBusy: (busy: boolean) => void }) {
+  const [requests, setRequests] = useState<CaseDetails[]>();
+  const [error, setError] = useState(false);
+  const [selected, setSelected] = useState('');
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`/api/workspaces/${encodeURIComponent(workspace)}/corrections`, { signal: controller.signal }).then(response => {
+      if (!response.ok) throw new Error('Could not load correction requests.');
+      return response.json();
+    }).then(result => { if (!controller.signal.aborted) setRequests(result); })
+      .catch(() => { if (!controller.signal.aborted) setError(true); });
+    return () => controller.abort();
+  }, [workspace, revision]);
+
+  return <section className="upload-card" aria-labelledby="correction-requests">
+    <h2 id="correction-requests">Correction requests</h2>
+    {error ? <p role="alert">Could not load correction requests.</p>
+      : !requests ? <p role="status">Loading requests…</p>
+      : requests.length === 0 ? <p className="source-meta">No assigned corrections.</p>
+      : <ul className="document-rows">{requests.map(item => <li key={item.query_id} className="document-row">
+        <div><strong>{item.correction_case.doc_id}</strong><p className="source-meta">Version {item.correction_case.source_version}</p></div>
+        <button className="outline-button" onClick={() => setSelected(item.query_id)}>Open case</button>
+      </li>)}</ul>}
+    {selected && <CorrectionCase workspace={workspace} queryId={selected} manager={false} onBusy={onBusy}
+      onClose={() => setSelected('')} onChanged={() => setRevision(value => value + 1)} />}
+  </section>;
+}

@@ -8,6 +8,7 @@ import {
 import { AdminMaintenance } from './AdminMaintenance';
 import { AdminUsers } from './AdminUsers';
 import { AdminWorkspaces } from './AdminWorkspaces';
+import { CorrectionRequests } from './CorrectionCase';
 import { AnswerReports, ReportAnswer } from './AnswerReports';
 import { MyActivity } from './MyActivity';
 import { DocumentAudit } from './DocumentAudit';
@@ -32,6 +33,7 @@ type Answer = {
   conversation_id?: string | null;
   query_id?: string | null;
   reported?: boolean;
+  report_status?: string | null;
   answer: string;
   sources: Source[];
 };
@@ -499,7 +501,7 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
         <header className="topbar"><div className="topbar-title"><ShieldCheck size={18} /><h1>Review</h1></div>{workspaceControl}</header>
         <div className="documents-content">
           <DocumentList key={`review-${workspace}`} workspace={workspace} review userId={session.user_id} revision={documentsRevision} onBusy={setUploading} />
-          <AnswerReports key={`reports-${workspace}`} workspace={workspace} onBusy={setUploading} />
+          <AnswerReports key={`reports-${workspace}`} workspace={workspace} userId={session.user_id} onBusy={setUploading} />
         </div>
       </main> : showDocuments ? <main className="main">
         <header className="topbar"><div className="topbar-title"><FileText size={18} /><h1>Documents</h1></div>{workspaceControl}</header>
@@ -510,6 +512,7 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
           </button>}
           {canUpload && uploadFormOpen && <Documents key={`upload-${workspace}`} workspace={workspace} workspaceName={activeWorkspace?.name ?? workspace}
             onUploading={setUploading} onUploaded={() => setDocumentsRevision((value) => value + 1)} />}
+          {canUpload && <CorrectionRequests key={`corrections-${workspace}`} workspace={workspace} onBusy={setUploading} />}
           <DocumentList key={`list-${workspace}`} workspace={workspace} canUploadVersion={canUpload} canRevoke={activeWorkspace?.role === 'Workspace Manager'} revision={documentsRevision} onBusy={setUploading} />
         </div>
       </main> : <main className="main">
@@ -552,6 +555,7 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
                       {turn.answer?.query_id && <details className="answer-details">
                         <summary>Answer details</summary><p className="source-meta">Query ID <code>{turn.answer.query_id}</code></p>
                       </details>}
+                      {turn.answer?.report_status && <p className="source-meta">Report status: {turn.answer.report_status.toLowerCase().replaceAll('_', ' ')}</p>}
                       {turn.answer?.status === 'ANSWERED' && turn.answer.query_id &&
                         <ReportAnswer key={turn.answer.query_id} workspace={workspace} queryId={turn.answer.query_id} reported={turn.answer.reported} />}
                     </div>

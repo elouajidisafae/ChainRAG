@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { AlertTriangle, Flag } from 'lucide-react';
-import { WorkspaceDialog } from './WorkspaceDialog';
+import { CorrectionCase } from './CorrectionCase';
 
 const reasons: Record<string, string> = {
   incorrect_answer: 'Incorrect answer',
@@ -75,16 +75,12 @@ type ReportAlert = {
 
 const statusLabels = { OPEN: 'Open', UNDER_REVIEW: 'Under review', RESOLVED: 'Resolved' };
 
-export function AnswerReports({ workspace, onBusy }: { workspace: string; onBusy: (busy: boolean) => void }) {
+export function AnswerReports({ workspace, userId, onBusy }: { workspace: string; userId?: string | null; onBusy: (busy: boolean) => void }) {
   const [reports, setReports] = useState<AnswerReport[]>();
   const [alerts, setAlerts] = useState<ReportAlert[]>();
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
   const [selected, setSelected] = useState<AnswerReport>();
   const [filter, setFilter] = useState<ReportAlert>();
-  const [note, setNote] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState('');
   const [revision, setRevision] = useState(0);
   const base = `/api/workspaces/${encodeURIComponent(workspace)}`;
   const reportPath = filter ? `answer-reports?${new URLSearchParams({ doc_id: filter.doc_id, version: filter.version })}`
@@ -109,30 +105,6 @@ export function AnswerReports({ workspace, onBusy }: { workspace: string; onBusy
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [base, reportPath, revision]);
 
-  async function changeStatus(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!selected || saving) return;
-    const status = selected.review_status === 'OPEN' ? 'UNDER_REVIEW' : 'RESOLVED';
-    setSaving(true);
-    onBusy(true);
-    setSaveError('');
-    try {
-      const response = await fetch(`${base}/answer-reports/${encodeURIComponent(selected.query_id)}`, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, note }),
-      });
-      if (!response.ok) throw new Error(response.status === 409 ? 'This report changed. Close and reopen it.'
-        : 'Could not update the report.');
-      setSelected(undefined);
-      setNotice(`Report marked ${statusLabels[status].toLowerCase()}.`);
-      setRevision(value => value + 1);
-    } catch (failure) {
-      setSaveError(failure instanceof Error ? failure.message : 'Could not update the report.');
-    } finally {
-      setSaving(false);
-      onBusy(false);
-    }
-  }
-
   const visible = filter ? reports?.filter(report => report.sources.some(source =>
     source.doc_id === filter.doc_id && String(source.version) === filter.version)) : reports;
   return <section className="upload-card" aria-labelledby="answer-reports">
@@ -150,7 +122,6 @@ export function AnswerReports({ workspace, onBusy }: { workspace: string; onBusy
     </ul>}
     {filter && <p className="decision-notice">Showing {filter.doc_id} · Version {filter.version}{' '}
       <button className="outline-button" onClick={() => setFilter(undefined)}>Show all reports</button></p>}
-    {notice && <p className="decision-notice" role="status">{notice}</p>}
     {error ? <p className="error" role="alert">{error}</p> : !visible ? <p role="status">Loading reports…</p>
       : visible.length === 0 ? <p className="source-meta">No matching answer reports.</p>
       : <div className="activity-table-wrap"><table className="activity-table workspace-table">
@@ -163,22 +134,11 @@ export function AnswerReports({ workspace, onBusy }: { workspace: string; onBusy
           <td><span className={`table-status table-status-${report.review_status === 'RESOLVED' ? 'approved' : 'pending'}`}>
             {statusLabels[report.review_status]}</span></td>
           <td><button className="outline-button" onClick={() => {
-            setSelected(report); setNote(report.review_note); setSaveError('');
-          }}>{report.review_status === 'RESOLVED' ? 'Details' : 'Update report'}</button></td>
+            setSelected(report);
+          }}>Open case</button></td>
         </tr>)}</tbody>
       </table></div>}
-    {selected && <WorkspaceDialog label="Answer report details" busy={saving} onClose={() => setSelected(undefined)}>
-      <div className="version-heading"><h3>Answer report details</h3>
-        <button className="outline-button" disabled={saving} onClick={() => setSelected(undefined)}>Close</button></div>
-      <p className="source-meta">Query ID <code>{selected.query_id}</code></p>
-      <form className="upload-form review-form" onSubmit={changeStatus}>
-        <label>Internal review note<textarea value={note} rows={3} maxLength={1000}
-          readOnly={selected.review_status === 'RESOLVED'} disabled={saving} onChange={event => setNote(event.target.value)} /></label>
-        {saveError && <p className="error" role="alert">{saveError}</p>}
-        {selected.review_status !== 'RESOLVED' && <button className="upload-submit" disabled={saving}>
-          {selected.review_status === 'OPEN' ? 'Mark under review' : 'Mark resolved'}
-        </button>}
-      </form>
-    </WorkspaceDialog>}
+    {selected && <CorrectionCase workspace={workspace} queryId={selected.query_id} manager userId={userId} onBusy={onBusy}
+      onClose={() => setSelected(undefined)} onChanged={() => setRevision(value => value + 1)} />}
   </section>;
 }

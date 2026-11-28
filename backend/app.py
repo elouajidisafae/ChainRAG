@@ -144,7 +144,11 @@ class MemberAccountRequest(BaseModel):
     user_id: str = Field(min_length=1, max_length=128)
 
 
-class AssignWorkspaceRoleRequest(MemberAccountRequest):
+class MembershipChangeRequest(MemberAccountRequest):
+    reason: Literal["ONBOARDING", "RESPONSIBILITY_CHANGE", "ACCESS_REVIEW", "OFFBOARDING", "AUDIT_MANDATE"]
+
+
+class AssignWorkspaceRoleRequest(MembershipChangeRequest):
     role: Literal["Document Manager", "End User"]
 
 
@@ -185,14 +189,18 @@ class ChatResponse(BaseModel):
     query_id: UUID | None = None
 
 
-class WorkspaceAssignmentRequest(MemberAccountRequest):
+class WorkspaceAssignmentRequest(MembershipChangeRequest):
     role: Literal["Workspace Manager", "Auditor"]
     active: bool = True
 
 
 class ReportReviewRequest(BaseModel):
-    status: Literal["UNDER_REVIEW", "RESOLVED"]
+    action: Literal["TAKE_OWNERSHIP", "REQUEST_CORRECTION", "LINK_VERSION", "CLOSE_UPDATED", "CLOSE_REVOKED"]
     note: str = Field(default="", max_length=1000)
+    doc_id: str = Field(default="", max_length=128)
+    version: int | None = Field(default=None, gt=0, lt=2**53)
+    assignee: str = Field(default="", max_length=128)
+    proof_query_id: UUID | None = None
 
 
 class AnswerReportRequest(BaseModel):
@@ -439,7 +447,7 @@ def create_app() -> FastAPI:
         try:
             with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
                 result = gateway.post("/fabric/workspaces", json={
-                    "workspace_id": workspace_id, "name": name, "owner_id": request.owner_id,
+                    "workspace_id": workspace_id, "name": name, "owner_id": request.owner_id, "actor_id": actor,
                 }).raise_for_status().json()
                 if not isinstance(result, dict) or result.get("status") != "OK":
                     raise HTTPException(502, "Fabric did not confirm workspace creation.")
@@ -472,7 +480,7 @@ def create_app() -> FastAPI:
             raise HTTPException(422, "Replace the workspace manager by nominating a new account.")
         try:
             with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
-                result = gateway.put(f"/fabric/admin/workspaces/{quote(workspace_id, safe='')}/access", json=request.model_dump())
+                result = gateway.put(f"/fabric/admin/workspaces/{quote(workspace_id, safe='')}/access", json={**request.model_dump(), "actor_id": actor})
                 if result.status_code == 409:
                     raise HTTPException(409, "Fabric rejected the workspace assignment.")
                 result.raise_for_status()
@@ -682,7 +690,7 @@ def create_app() -> FastAPI:
         except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
             raise HTTPException(502, "Could not load workspace members from Fabric.") from exc
 
-    def manage_member(workspace_id: str, manager_id: str, account_id: str, role: str | None):
+    def manage_member(workspace_id: str, manager_id: str, account_id: str, role: str | None, reason: str):
         if history is None:
             raise HTTPException(403, "Workspace management requires an authenticated account.")
         try:
@@ -693,7 +701,7 @@ def create_app() -> FastAPI:
                 if account_id == manager_id:
                     raise HTTPException(403, "You cannot change your own workspace membership.")
                 base = f"/fabric/workspaces/{quote(workspace_id, safe='')}/members"
-                payload = {"manager_id": manager_id, "user_id": account_id}
+                payload = {"manager_id": manager_id, "user_id": account_id, "reason": reason}
                 if role is None:
                     result = gateway.post(f"{base}/revoke", json=payload).raise_for_status().json()
                 else:
@@ -707,11 +715,28 @@ def create_app() -> FastAPI:
 
     @app.put("/workspaces/{workspace_id}/members")
     def set_workspace_member(workspace_id: str, request: AssignWorkspaceRoleRequest, user_id: str = Depends(require_user)):
-        return manage_member(workspace_id, user_id, request.user_id, request.role)
+        return manage_member(workspace_id, user_id, request.user_id, request.role, request.reason)
 
     @app.post("/workspaces/{workspace_id}/members/revoke")
-    def revoke_workspace_member(workspace_id: str, request: MemberAccountRequest, user_id: str = Depends(require_user)):
-        return manage_member(workspace_id, user_id, request.user_id, None)
+    def revoke_workspace_member(workspace_id: str, request: MembershipChangeRequest, user_id: str = Depends(require_user)):
+        return manage_member(workspace_id, user_id, request.user_id, None, request.reason)
+
+    @app.get("/workspaces/{workspace_id}/role-history")
+    def role_history(workspace_id: str, user_id: str = Depends(require_user)):
+        if history is None:
+            raise HTTPException(403, "Role history requires an authenticated account.")
+        is_admin = history.is_system_admin(user_id)
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
+                if not is_admin:
+                    require_document_role(gateway, workspace_id, user_id, "Workspace Manager")
+                endpoint = f"/fabric/workspaces/{quote(workspace_id, safe='')}/role-history"
+                rows = gateway.get(endpoint).raise_for_status().json()
+            ordinary = {"", "End User", "Document Manager"}
+            return [row for row in reversed(rows) if row["workspace_id"] == workspace_id
+                    and (is_admin or {row["previous_role"], row["new_role"]} <= ordinary)]
+        except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+            raise HTTPException(502, "Could not read role history from Fabric.") from exc
 
     @app.get("/workspaces/{workspace_id}/conversations")
     def list_conversations(workspace_id: str, user_id: str = Depends(require_user)):
@@ -744,6 +769,7 @@ def create_app() -> FastAPI:
                     "answer": "This answer is no longer available because its source access has changed.",
                     "sources": [],
                     "query_id": answer.get("query_id"),
+                    "report_status": answer.get("report_status"),
                 }
         return conversation
 
@@ -1135,21 +1161,228 @@ def create_app() -> FastAPI:
             for row in history.list_answer_reports(workspace_id, doc_id, version)
         ]
 
+    def get_case(workspace_id, query_id):
+        row = history.get_correction_case(workspace_id, query_id)
+        if row is None:
+            raise HTTPException(404, "Correction case not found.")
+        return row
+
+    def case_role(gateway, workspace_id, user_id):
+        return next((item.role for item in fetch_workspaces(gateway, user_id) if item.workspace_id == workspace_id), None)
+
+    def check_case_assignee(role, row, user_id):
+        if role == "Document Manager" and row["correction_case"].get("assignee") != user_id:
+            raise HTTPException(403, "No access to this correction case.")
+
+    def anchor_case_events(gateway, workspace_id, query_id):
+        for event in get_case(workspace_id, query_id)["events"]:
+            if event["fabric_tx_id"]:
+                continue
+            evidence = event["evidence"]
+            event_id = evidence["event_id"]
+            digest = sha256_hex(canonical_bytes(evidence))
+            expected = {
+                "workspace_id": workspace_id, "case_id": str(query_id),
+                "event_id": event_id, "event_sha256": digest,
+            }
+            try:
+                reply = gateway.put(f"/fabric/audit/case-events/{event_id}", json={
+                    "workspace_id": workspace_id, "case_id": str(query_id), "event_sha256": digest,
+                }).raise_for_status().json()
+                if any(reply.get(key) != value for key, value in expected.items()) or not reply.get("tx_id"):
+                    return False
+            except (httpx.HTTPError, ValueError, AttributeError):
+                return False
+            history.confirm_case_anchor(query_id, event_id, reply["tx_id"], evidence["action"].startswith("CLOSE_"))
+        return True
+
+    @app.get("/workspaces/{workspace_id}/corrections")
+    def assigned_corrections(workspace_id: str, user_id: str = Depends(require_user)):
+        if history is None:
+            raise HTTPException(403, "Corrections require an authenticated account.")
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
+                require_document_role(gateway, workspace_id, user_id, "Document Manager")
+            return history.assigned_corrections(workspace_id, user_id)
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Could not verify workspace access.") from exc
+
+    @app.get("/workspaces/{workspace_id}/answer-reports/{query_id}")
+    def correction_case(workspace_id: str, query_id: UUID, user_id: str = Depends(require_user)):
+        if history is None:
+            raise HTTPException(403, "Corrections require an authenticated account.")
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
+                role = case_role(gateway, workspace_id, user_id)
+                if role not in {"Workspace Manager", "Document Manager"}:
+                    raise HTTPException(403, "No access to this correction case.")
+                row = get_case(workspace_id, query_id)
+                check_case_assignee(role, row, user_id)
+                if role == "Document Manager":
+                    state = row["correction_case"]
+                    return {"query_id": query_id, "correction_case": {k: v for k, v in state.items() if k != "closure_note"}}
+                owner = row["correction_case"].get("owner")
+                return {**row, "can_take_ownership": (
+                    not owner or (owner != user_id and case_role(gateway, workspace_id, owner) != "Workspace Manager")
+                )}
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Could not read the correction case.") from exc
+
+    @app.get("/workspaces/{workspace_id}/answer-reports/{query_id}/verify")
+    def verify_case_history(workspace_id: str, query_id: UUID, user_id: str = Depends(require_user)):
+        if history is None:
+            raise HTTPException(403, "Corrections require an authenticated account.")
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
+                require_document_role(gateway, workspace_id, user_id, "Auditor")
+                row = get_case(workspace_id, query_id)
+                endpoint = f"/fabric/audit/workspaces/{quote(workspace_id, safe='')}/cases/{query_id}/anchors"
+                ledger = gateway.get(endpoint).raise_for_status().json()
+                anchors = {item["event_id"]: item for item in ledger}
+                results = []
+                previous = None
+                for revision, entry in enumerate(row["events"], 1):
+                    evidence = entry["evidence"]
+                    event_id = str(UUID(evidence["event_id"]))
+                    digest = sha256_hex(canonical_bytes(evidence))
+                    anchor = anchors.pop(event_id, None)
+                    if anchor is None:
+                        result = "PENDING" if not entry["fabric_tx_id"] else "MISMATCH"
+                        tx_id = None
+                    else:
+                        tx_id = anchor.get("tx_id")
+                        expected = {
+                            "event_id": event_id, "case_id": str(query_id),
+                            "workspace_id": workspace_id, "event_sha256": digest,
+                        }
+                        result = "VERIFIED" if (
+                            all(anchor.get(key) == value for key, value in expected.items())
+                            and evidence["previous_event_sha256"] == previous and evidence["revision"] == revision
+                            and tx_id and entry["fabric_tx_id"] in {None, tx_id}
+                        ) else "MISMATCH"
+                    results.append({"event_id": event_id, "sha256": digest, "status": result,
+                                    "action": evidence["action"], "tx_id": tx_id})
+                    previous = digest
+                results.extend(
+                    {"event_id": event_id, "sha256": anchor["event_sha256"], "status": "MISSING_LOG",
+                     "action": "LOCAL_EVENT_MISSING", "tx_id": anchor["tx_id"]}
+                    for event_id, anchor in anchors.items()
+                )
+                return {"case_id": str(query_id), "events": results}
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise HTTPException(502, "Could not verify correction history against Fabric.") from exc
+
+    @app.post("/workspaces/{workspace_id}/answer-reports/{query_id}/retry-anchor")
+    def retry_correction_anchor(workspace_id: str, query_id: UUID, user_id: str = Depends(require_user)):
+        if history is None:
+            raise HTTPException(403, "Corrections require an authenticated account.")
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
+                require_document_role(gateway, workspace_id, user_id, "Workspace Manager")
+                confirmed = anchor_case_events(gateway, workspace_id, query_id)
+            return {"anchor_confirmed": confirmed}
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Could not retry case anchoring.") from exc
+
     @app.patch("/workspaces/{workspace_id}/answer-reports/{query_id}")
     def review_answer_report(
         workspace_id: str, query_id: UUID, request: ReportReviewRequest, user_id: str = Depends(require_user),
     ):
         if history is None:
             raise HTTPException(403, "Reporting requires an authenticated account.")
+        action = request.action
+        note = request.note.strip()
         try:
-            with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
-                require_document_role(gateway, workspace_id, user_id, "Workspace Manager")
+            with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
+                role = case_role(gateway, workspace_id, user_id)
+                if role not in {"Workspace Manager", "Document Manager"}:
+                    raise HTTPException(403, "No access to manage this correction case.")
+                row = get_case(workspace_id, query_id)
+                check_case_assignee(role, row, user_id)
+                current = row["correction_case"]
+                state = dict(current)
+                if row["review_status"] == "RESOLVED" or state.get("status") == "CLOSURE_PENDING":
+                    raise HTTPException(409, "This case is closed or waiting for its closure anchor.")
+                if action == "TAKE_OWNERSHIP" and role == "Workspace Manager":
+                    previous_owner = state.get("owner")
+                    if previous_owner and case_role(gateway, workspace_id, previous_owner) == "Workspace Manager":
+                        raise HTTPException(409, "This case already has an active owner.")
+                    state.update(owner=user_id, status=state.get("status", "OWNED"))
+                elif action == "LINK_VERSION" and role == "Document Manager" and state.get("status") in {"CORRECTION_REQUESTED", "VERSION_LINKED"}:
+                    if request.version is None or request.version <= state["source_version"]:
+                        raise HTTPException(422, "Choose a newer version of the cited document.")
+                    version = fetch_version(gateway, workspace_id, state["doc_id"], request.version)
+                    if version.get("author_id") != user_id or version.get("status") not in {"PENDING", "APPROVED"}:
+                        raise HTTPException(422, "Link a version you submitted that is pending or approved.")
+                    state.update(status="VERSION_LINKED", corrected_version=request.version)
+                elif role != "Workspace Manager" or state.get("owner") != user_id:
+                    raise HTTPException(403, "The case owner must perform this action.")
+                elif action == "REQUEST_CORRECTION" and state.get("status") in {"OWNED", "CORRECTION_REQUESTED", "VERSION_LINKED"}:
+                    if request.version is None or not note or not any(
+                        source["doc_id"] == request.doc_id and source["version"] == request.version
+                        for source in (row["sources"] or [])
+                    ):
+                        raise HTTPException(422, "Select a cited version and enter the correction request.")
+                    require_document_role(gateway, workspace_id, request.assignee, "Document Manager")
+                    state.update(status="CORRECTION_REQUESTED", doc_id=request.doc_id, source_version=request.version,
+                                 assignee=request.assignee, request_note=note)
+                    state.pop("corrected_version", None)
+                elif action == "CLOSE_UPDATED" and state.get("status") == "VERSION_LINKED":
+                    if request.proof_query_id is None or not note:
+                        raise HTTPException(422, "Add a verified query and a closure note.")
+                    manifest = fetch_document(gateway, workspace_id, state["doc_id"])
+                    if manifest.get("status") != "APPROVED" or manifest.get("version") != str(state["corrected_version"]):
+                        raise HTTPException(409, "The corrected version must be approved and active in Fabric.")
+                    proof = history.get_query_audit(workspace_id, request.proof_query_id)
+                    if not proof or proof.get("status") != "ANSWERED" or not any(
+                        source["doc_id"] == state["doc_id"] and source["version"] == state["corrected_version"]
+                        for source in proof.get("cited_sources", [])
+                    ):
+                        raise HTTPException(422, "The verification query must cite the corrected version.")
+                    state_hash = sha256_hex(canonical_bytes(manifest))
+                    if not any(
+                        chunk["doc_id"] == state["doc_id"] and chunk["version"] == state["corrected_version"]
+                        and chunk.get("merkle_verified") and chunk.get("fabric_state_sha256") == state_hash
+                        for chunk in proof.get("chunks_sent_to_llm", [])
+                    ):
+                        raise HTTPException(422, "The verification query must prove use of the active Fabric record.")
+                    digest = sha256_hex(canonical_bytes(proof))
+                    reply = gateway.get(f"/fabric/audit/queries/{request.proof_query_id}/anchor")
+                    anchor = query_anchor_state(reply, workspace_id, request.proof_query_id, digest)
+                    if anchor["status"] != "VERIFIED":
+                        raise HTTPException(409, "The verification query must have a matching Fabric anchor.")
+                    state.update(status="CLOSURE_PENDING", closure="SOURCE_UPDATED", closure_note=note,
+                                 proof_query_id=str(request.proof_query_id), proof_tx_id=anchor["tx_id"],
+                                 fabric_state_sha256=state_hash)
+                elif action == "CLOSE_REVOKED" and state.get("status") in {"OWNED", "CORRECTION_REQUESTED", "VERSION_LINKED"}:
+                    if request.version is None or not note or not any(
+                        source["doc_id"] == request.doc_id and source["version"] == request.version for source in (row["sources"] or [])
+                    ):
+                        raise HTTPException(422, "Select the revoked cited version and enter a closure note.")
+                    manifest = fetch_version(gateway, workspace_id, request.doc_id, request.version)
+                    if manifest.get("status") != "REVOKED":
+                        raise HTTPException(409, "Fabric must confirm that the cited version is revoked.")
+                    state.update(status="CLOSURE_PENDING", closure="SOURCE_REVOKED", closure_note=note,
+                                 revoked_doc_id=request.doc_id, revoked_version=request.version,
+                                 fabric_state_sha256=sha256_hex(canonical_bytes(manifest)))
+                else:
+                    raise HTTPException(409, "This action is unavailable at the current stage.")
+
+                event = {
+                    "format": "chainrag-correction-v1", "event_id": str(uuid4()), "case_id": str(query_id),
+                    "workspace_id": workspace_id, "actor_id": user_id, "actor_role": role, "action": action,
+                    "occurred_at": datetime.now(timezone.utc).isoformat(), "revision": row["case_revision"] + 1,
+                    "previous_event_sha256": sha256_hex(canonical_bytes(row["events"][-1]["evidence"])) if row["events"] else None,
+                    "state": state,
+                }
+                if not history.save_case_transition(workspace_id, query_id, row["case_revision"], state, event):
+                    raise HTTPException(409, "This case changed. Reload it before trying again.")
+                confirmed = anchor_case_events(gateway, workspace_id, query_id)
+            record_activity(user_id, workspace_id, "report_reviewed", str(query_id), action)
+            return {"status": "RESOLVED" if confirmed and action.startswith("CLOSE_") else state["status"],
+                    "anchor_confirmed": confirmed}
         except (httpx.HTTPError, ValueError) as exc:
-            raise HTTPException(502, "Could not verify workspace access.") from exc
-        if not history.update_answer_report(workspace_id, query_id, request.status, request.note.strip()):
-            raise HTTPException(409, "Report is missing or its status has changed.")
-        record_activity(user_id, workspace_id, "report_reviewed", str(query_id), request.status)
-        return {"status": request.status}
+            raise HTTPException(502, "Could not validate the correction case against Fabric.") from exc
 
     @app.get("/workspaces/{workspace_id}/report-alerts")
     def workspace_report_alerts(workspace_id: str, user_id: str = Depends(require_user)):
