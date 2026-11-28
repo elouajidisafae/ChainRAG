@@ -208,11 +208,11 @@ class HistoryStore:
     def activity(self, user_id, workspace_ids, chat_workspace_ids, is_admin, workspace, action):
         scope = """
             WITH visible AS (
-                SELECT workspace_id, action, target, result, tx_id, occurred_at
+                SELECT workspace_id, action, target, result, tx_id, occurred_at, NULL::uuid AS conversation_id
                 FROM account_activity WHERE user_id = %s
                   AND (workspace_id = ANY(%s) OR (workspace_id IS NULL AND %s))
                 UNION ALL
-                SELECT workspace_id, 'conversation', title, 'saved', NULL, updated_at
+                SELECT workspace_id, 'conversation', title, 'saved', NULL, updated_at, id
                 FROM conversations WHERE owner_user_id = %s AND workspace_id = ANY(%s)
             ), scoped AS (
                 SELECT * FROM visible WHERE %s = 'all'

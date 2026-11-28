@@ -23,6 +23,7 @@ type Source = {
   chunk_id: string;
   page: number | null;
   excerpt: string;
+  verification?: { document_status: 'APPROVED'; merkle_root: string; fabric_state_sha256: string } | null;
 };
 
 type Answer = {
@@ -220,7 +221,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
       .then((items: ConversationSummary[]) => {
         if (!controller.signal.aborted) setConversations((previous) => [
           ...previous.filter((chat) => chat.workspace !== workspace),
-          ...items.map((item) => ({ ...item, workspace, turns: [] })),
+          ...items.map((item) => ({ ...item, workspace, turns: previous.find(chat => chat.id === item.id)?.turns ?? [] })),
         ]);
       })
       .catch((error: Error) => {
@@ -246,7 +247,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
     }
   }
 
-  async function restoreChat(chatId: string) {
+  async function restoreChat(chatId: string, targetWorkspace = workspace) {
     if (!session.history_enabled || chatId.startsWith('local-')) {
       openChat(chatId);
       return;
@@ -255,17 +256,29 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
     setPending(true);
     setHistoryError('');
     try {
-      const response = await fetch(`${historyPath}/${chatId}`);
+      const response = await fetch(`/api/workspaces/${encodeURIComponent(targetWorkspace)}/conversations/${encodeURIComponent(chatId)}`);
       if (!response.ok) throw new Error(requestError(response.status));
-      const restored: { turns: Array<Omit<Turn, 'id'> & { id: number }> } = await response.json();
+      const restored: { title: string; turns: Array<Omit<Turn, 'id'> & { id: number }> } = await response.json();
       const restoredTurns = restored.turns.map((turn) => ({ ...turn, id: `saved-${turn.id}` }));
-      setConversations((previous) => previous.map((chat) => chat.id === chatId ? { ...chat, turns: restoredTurns } : chat));
+      setConversations(previous => {
+        const item = { id: chatId, workspace: targetWorkspace, title: restored.title, turns: restoredTurns };
+        return previous.some(chat => chat.id === chatId)
+          ? previous.map(chat => chat.id === chatId ? item : chat)
+          : [item, ...previous];
+      });
       openChat(chatId);
     } catch (error) {
       setHistoryError(error instanceof Error ? error.message : 'Could not open the conversation.');
     } finally {
       setPending(false);
     }
+  }
+
+  function resumeConversation(targetWorkspace: string, chatId: string) {
+    if (pending || !chatWorkspaces.some(item => item.workspace_id === targetWorkspace)) return;
+    chooseWorkspace(targetWorkspace);
+    setView('chat');
+    void restoreChat(chatId, targetWorkspace);
   }
 
   function openPage(nextView: WorkspaceView) {
@@ -444,7 +457,7 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
         {showChat && workspace && <div className="sidebar-footer"><ShieldCheck size={18} /><span>Sources checked before generation</span></div>}
       </aside>}
 
-      {showActivity ? <MyActivity initialWorkspace={availableWorkspaces.some(item => item.workspace_id === workspaceSelection) ? workspaceSelection : ''} />
+      {showActivity ? <MyActivity onOpenConversation={resumeConversation} initialWorkspace={availableWorkspaces.some(item => item.workspace_id === workspaceSelection) ? workspaceSelection : ''} />
         : showAdmin ? (adminPage === 'maintenance' ? <AdminMaintenance /> : adminPage === 'users' ? <AdminUsers onBusy={setUploading} />
         : <AdminWorkspaces onBusy={setUploading} onCreated={() => setWorkspacesRevision((value) => value + 1)} />) : !workspace || !view ? <main className="main">
         <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>{showChat ? 'Document chat' : showDocuments ? 'Documents' : showMembers ? 'Members' : showAudit ? 'Audit' : showReview ? 'Review' : 'Workspaces'}</h1></div></header>
@@ -506,7 +519,11 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
                         })}
                       </p> : turn.error ? <p className="error" role="alert">{turn.error}</p>
                         : <p className="waiting"><LoaderCircle size={17} /> Generating an answer…</p>}
-                      {turn.answer?.query_id && <p className="source-meta">Query ID <code>{turn.answer.query_id}</code></p>}
+                      {turn.answer?.status === 'SOURCE_UNAVAILABLE' && <button className="outline-button" disabled={pending}
+                        onClick={() => { setQuestion(turn.question); composer.current?.focus(); }}>Ask again</button>}
+                      {turn.answer?.query_id && <details className="answer-details">
+                        <summary>Answer details</summary><p className="source-meta">Query ID <code>{turn.answer.query_id}</code></p>
+                      </details>}
                     </div>
                   </div>
                 </article>
@@ -543,7 +560,19 @@ function WorkspaceApp({ session, onSignedOut }: { session: Session; onSignedOut:
                 <span className="source-tag">{source.label}</span><span>{source.document_name}</span>
               </button>
               <p className="source-meta">Version {source.version}{source.page !== null && ` · Page ${source.page}`}</p>
-              {active && <><blockquote>{source.excerpt}</blockquote><p className="document-id"><span>Document ID</span><code>{source.doc_id}</code></p></>}
+              {source.verification && <span className="source-verified"><ShieldCheck size={13} /> Verified at answer time</span>}
+              {active && <>
+                <blockquote>{source.excerpt}</blockquote>
+                <dl className="version-evidence source-evidence">
+                  <div><dt>Document ID</dt><dd><code>{source.doc_id}</code></dd></div>
+                  {source.verification && <>
+                    <div><dt>Fabric status at answer time</dt><dd>Approved</dd></div>
+                    <div><dt>Merkle proof</dt><dd>Verified against the registered root</dd></div>
+                    <div><dt>Merkle root</dt><dd><code>{source.verification.merkle_root}</code></dd></div>
+                    <div><dt>Fabric record fingerprint</dt><dd><code>{source.verification.fabric_state_sha256}</code></dd></div>
+                  </>}
+                </dl>
+              </>}
             </article>;
           })}
         </div>}

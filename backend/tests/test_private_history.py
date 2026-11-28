@@ -211,6 +211,8 @@ def test_private_history_on_postgresql(monkeypatch):
 
         personal = first.get("/activity").json()
         assert {entry["action"] for entry in personal["entries"]} == {"conversation", "membership_changed"}
+        conversation_entry = next(entry for entry in personal["entries"] if entry["action"] == "conversation")
+        assert conversation_entry["conversation_id"] == conversation_id
         assert second.get("/activity").json()["entries"] == []
         assert any(entry["action"] == "workspace_created" for entry in administrator.get("/activity").json()["entries"])
         assert [item["action"] for item in first.get("/activity", params={

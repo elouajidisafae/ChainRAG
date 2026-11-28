@@ -157,6 +157,12 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=256)
 
 
+class SourceVerification(BaseModel):
+    document_status: Literal["APPROVED"]
+    merkle_root: str
+    fabric_state_sha256: str
+
+
 class ChatSource(BaseModel):
     label: str
     document_name: str
@@ -167,6 +173,7 @@ class ChatSource(BaseModel):
     excerpt: str
     score: float
     kind: str
+    verification: SourceVerification | None = None
 
 
 class ChatResponse(BaseModel):
@@ -1062,9 +1069,13 @@ def create_app() -> FastAPI:
             if evidence is not None:
                 history.save_query_audit(workspace_id, evidence)
             raise HTTPException(502, answer.error or "La génération a échoué.")
+        checked_chunks = {
+            item["label"]: item for item in (answer.generation_evidence or {}).get("chunks_sent_to_llm", [])
+            if item["merkle_verified"] and item["document_status"] == "APPROVED"
+        }
         result = ChatResponse(
             status=answer.status, answer=answer.answer, query_id=query_id,
-            sources=[ChatSource(**asdict(source)) for source in answer.sources],
+            sources=[ChatSource(**asdict(source), verification=checked_chunks.get(source.label)) for source in answer.sources],
         )
 
         if history is not None:
