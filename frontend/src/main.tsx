@@ -529,9 +529,9 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
       </aside>}
 
       {showActivity ? <MyActivity admin={Boolean(session.is_system_admin)} onOpenConversation={resumeConversation} initialWorkspace={availableWorkspaces.some(item => item.workspace_id === workspaceSelection) ? workspaceSelection : ''} />
-        : showAdmin ? (adminPage === 'maintenance' ? <AdminMaintenance /> : adminPage === 'users' && adminUserPage === 'accounts' ? <AdminUsers onBusy={setUploading} />
+        : showAdmin ? (adminPage === 'maintenance' ? <AdminMaintenance /> : adminPage === 'users' && adminUserPage !== 'auditors' ? <AdminUsers key={adminUserPage} managersOnly={adminUserPage === 'managers'} onBusy={setUploading} />
         : adminPage === 'users' && adminUserPage === 'auditors' ? <AdminAuditAccess onBusy={setUploading} onChanged={() => setWorkspacesRevision(value => value + 1)} />
-        : <AdminWorkspaces key={adminPage} managersOnly={adminPage === 'users'} onBusy={setUploading} onCreated={() => setWorkspacesRevision((value) => value + 1)} />) : !workspace || !view ? <main className="main">
+        : <AdminWorkspaces onBusy={setUploading} onCreated={() => setWorkspacesRevision((value) => value + 1)} />) : !workspace || !view ? <main className="main">
         <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>{showChat ? 'Document chat' : showDocuments ? 'Documents' : showMembers ? 'Members' : showAudit ? 'Audit' : showReview ? 'Review' : 'Workspaces'}</h1></div>{fullWorkspacePage && workspaceControl}</header>
         <section className="workspace-empty" aria-live="polite">
           <span className="source-icon"><Layers3 size={23} /></span>
