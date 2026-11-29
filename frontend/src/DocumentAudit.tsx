@@ -44,7 +44,7 @@ function auditError(status: number) {
   return 'The verifier could not return a valid attestation. Check the verifier and Fabric gateway.';
 }
 
-export function DocumentAudit({ workspace, onBusy }: { workspace: string; onBusy: (busy: boolean) => void }) {
+export function DocumentAudit({ workspace, onBusy, embedded = false }: { workspace: string; onBusy: (busy: boolean) => void; embedded?: boolean }) {
   const [docId, setDocId] = useState('');
   const [version, setVersion] = useState('1');
   const [filename, setFilename] = useState('');
@@ -114,9 +114,7 @@ export function DocumentAudit({ workspace, onBusy }: { workspace: string; onBusy
     }
   }
 
-  return <main className="main">
-    <header className="topbar"><div className="topbar-title"><ShieldCheck size={18} /><h1>Document audit</h1></div></header>
-    <div className="documents-content">
+  const content = <div className={embedded ? "audit-evidence-tools" : "documents-content"}>
       <section className="upload-card" aria-labelledby="audit-document">
         <h2 id="audit-document">Verify a document version</h2>
         <form className="upload-form review-form" onSubmit={audit}>
@@ -164,6 +162,10 @@ export function DocumentAudit({ workspace, onBusy }: { workspace: string; onBusy
         setPending(busy);
         onBusy(busy);
       }} />
-    </div>
+    </div>;
+  if (embedded) return content;
+  return <main className="main">
+    <header className="topbar"><div className="topbar-title"><ShieldCheck size={18} /><h1>Document audit</h1></div></header>
+    {content}
   </main>;
 }

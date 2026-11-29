@@ -12,7 +12,7 @@ import { AdminWorkspaces } from './AdminWorkspaces';
 import { CorrectionRequests, caseStatusLabels } from './CorrectionCase';
 import { AnswerReports, ReportAnswer } from './AnswerReports';
 import { MyActivity } from './MyActivity';
-import { DocumentAudit } from './DocumentAudit';
+import { AuditReports } from './AuditReports';
 import { DocumentList } from './DocumentList';
 import { Documents } from './Documents';
 import { WorkspaceMembers } from './WorkspaceMembers';
@@ -437,7 +437,7 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
     : turns.at(-1);
   const sources = sourceTurn?.answer?.sources ?? [];
 
-  const fullWorkspacePage = showDocuments || showReview || showMembers;
+  const fullWorkspacePage = showDocuments || showReview || showMembers || showAudit;
   const workspaceControl = <div className="workspace-section">
       <label className="label" htmlFor={session.history_enabled && viewWorkspaces.length > 1 ? 'workspace-select' : undefined}>Workspace</label>
       {session.history_enabled ? (
@@ -531,7 +531,7 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
       {showActivity ? <MyActivity admin={Boolean(session.is_system_admin)} onOpenConversation={resumeConversation} initialWorkspace={availableWorkspaces.some(item => item.workspace_id === workspaceSelection) ? workspaceSelection : ''} />
         : showAdmin ? (adminPage === 'maintenance' ? <AdminMaintenance /> : adminPage === 'users' && adminUserPage !== 'auditors' ? <AdminUsers key={adminUserPage} managersOnly={adminUserPage === 'managers'} onBusy={setUploading} />
         : adminPage === 'users' && adminUserPage === 'auditors' ? <AdminAuditAccess onBusy={setUploading} onChanged={() => setWorkspacesRevision(value => value + 1)} />
-        : <AdminWorkspaces onBusy={setUploading} onCreated={() => setWorkspacesRevision((value) => value + 1)} />) : !workspace || !view ? <main className="main">
+        : <AdminWorkspaces onBusy={setUploading} onCreated={() => setWorkspacesRevision((value) => value + 1)} />) : showAudit ? <AuditReports workspaces={auditWorkspaces} onBusy={setUploading} /> : !workspace || !view ? <main className="main">
         <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>{showChat ? 'Document chat' : showDocuments ? 'Documents' : showMembers ? 'Members' : showAudit ? 'Audit' : showReview ? 'Review' : 'Workspaces'}</h1></div>{fullWorkspacePage && workspaceControl}</header>
         <section className="workspace-empty" aria-live="polite">
           <span className="source-icon"><Layers3 size={23} /></span>
@@ -539,7 +539,7 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
             : canChooseWorkspace ? <><h2>Select a workspace</h2><p>Choose an available workspace to continue.</p></>
             : <><h2>No workspaces available</h2><p>You have no active workspace memberships.</p></>}
         </section>
-      </main> : showAudit ? <DocumentAudit key={workspace} workspace={workspace} onBusy={setUploading} /> : showMembers ? <WorkspaceMembers key={workspace} workspace={workspace}
+      </main> : showMembers ? <WorkspaceMembers key={workspace} workspace={workspace}
         workspaceControl={workspaceControl} onBusy={setUploading} /> : showReview ? <main className="main">
         <header className="topbar"><div className="topbar-title"><ShieldCheck size={18} /><h1>Review</h1></div>{workspaceControl}</header>
         <div className="documents-content">

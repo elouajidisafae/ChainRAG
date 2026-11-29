@@ -98,3 +98,38 @@ func TestQueryAnchorCannotBeOverwritten(t *testing.T) {
 		t.Fatalf("retry changed the transaction: %v %v", retry, err)
 	}
 }
+
+func TestReportAnchorPreservesAuditorAndScope(t *testing.T) {
+	contract := &AuditRegistry{}
+	stub := shimtest.NewMockStub("audit_registry", nil)
+	ctx := &contractapi.TransactionContext{}
+	wrapper := &registryStub{ChaincodeStubInterface: stub, role: "End User"}
+	ctx.SetStub(wrapper)
+	ctx.SetClientIdentity(client{})
+	id := "7ff4d494-8e56-418e-8edf-b2cd7cb63bf9"
+	cid := "Qm" + strings.Repeat("a", 44)
+	digest := strings.Repeat("b", 64)
+	key := strings.Repeat("c", 64)
+	scope := `["FIN","HR"]`
+	if _, err := contract.AnchorReport(ctx, id, "actor", scope, cid, digest, key); err == nil {
+		t.Fatal("non-auditor was accepted")
+	}
+	wrapper.role = "Auditor"
+	stub.MockTransactionStart("report-tx")
+	anchor, err := contract.AnchorReport(ctx, id, "actor", scope, cid, digest, key)
+	stub.MockTransactionEnd("report-tx")
+	if err != nil || anchor.TxID != "report-tx" || len(anchor.WorkspaceIDs) != 2 {
+		t.Fatalf("anchor: %v %v", anchor, err)
+	}
+	if _, err := contract.AnchorReport(ctx, id, "actor", `["FIN"]`, cid, digest, key); err == nil {
+		t.Fatal("existing report scope was changed")
+	}
+	rows, err := contract.ListReports(ctx, "actor")
+	if err != nil || len(rows) != 1 || rows[0].TxID != "report-tx" {
+		t.Fatalf("auditor index: %v %v", rows, err)
+	}
+	rows, err = contract.ListReports(ctx, "other")
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("unrelated auditor index: %v %v", rows, err)
+	}
+}

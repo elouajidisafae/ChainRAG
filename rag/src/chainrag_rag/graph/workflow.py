@@ -24,6 +24,7 @@ from langgraph.graph import END, StateGraph
 
 from ..adapters.fabric_status import FabricDocumentStatus
 from ..config import Settings
+from ..contracts.chunk_merkle import ChunkLeaf
 from ..embeddings import Embedder, EmbeddingError
 from ..grounding import extract_citations, groundedness
 from ..llm import LLM, LLMError
@@ -284,6 +285,7 @@ class RagGraph:
                 chunks.append({
                     "label": f"S{index}", "doc_id": chunk.doc_id, "version": chunk.version,
                     "chunk_id": chunk.chunk_id, "chunk_index": chunk.chunk_index,
+                    "chunk_leaf_sha256": ChunkLeaf(chunk.doc_id, str(chunk.version), chunk.chunk_index, chunk.text).digest().hex(),
                     "chunk_sha256": hashlib.sha256(chunk.text.encode("utf-8")).hexdigest(),
                     "merkle_proof": chunk.merkle_proof, "merkle_root": record["merkle_root"],
                     "chunk_count": record["chunk_count"], "merkle_format": record["merkle_format"],

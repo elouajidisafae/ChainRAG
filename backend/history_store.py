@@ -404,6 +404,27 @@ class HistoryStore:
                 ORDER BY unresolved_count DESC, workspace_id, doc_id, version
             """, (workspace_id,)).fetchall()
 
+    def audit_report_records(self, workspace_id, period, limit, *, incidents=False):
+        if incidents:
+            query = """
+                SELECT query_id, correction_case FROM answer_reports
+                WHERE workspace_id = %s
+                  AND (%s::date IS NULL OR (reported_at AT TIME ZONE 'UTC')::date >= %s::date)
+                  AND (%s::date IS NULL OR (reported_at AT TIME ZONE 'UTC')::date <= %s::date)
+                ORDER BY reported_at DESC, query_id LIMIT %s
+            """
+        else:
+            query = """
+                SELECT query_id, evidence FROM rag_query_audit
+                WHERE workspace_id = %s
+                  AND (%s::text IS NULL OR left(evidence->>'recorded_at', 10) >= %s)
+                  AND (%s::text IS NULL OR left(evidence->>'recorded_at', 10) <= %s)
+                ORDER BY evidence->>'recorded_at' DESC, query_id LIMIT %s
+            """
+        with self.connect() as db:
+            start, end = period["start"], period["end"]
+            return db.execute(query, (workspace_id, start, start, end, end, limit)).fetchall()
+
     def get_query_audit(self, workspace_id: str, query_id: UUID) -> dict | None:
         with self.connect() as db:
             row = db.execute("""

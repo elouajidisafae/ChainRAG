@@ -118,6 +118,10 @@ def fabric_get_document(doc_id: str) -> dict:
     return _query("document_registry", "GetDocument", [doc_id])
 
 
+def fabric_get_document_version_history(doc_id: str, version: str):
+    return _query("document_registry", "GetDocumentVersionHistory", [doc_id, version])
+
+
 def fabric_get_document_history(doc_id: str) -> list:
     return _query("document_registry", "GetDocumentHistory", [doc_id])
 
@@ -251,3 +255,19 @@ def fabric_list_global_auditors():
 
 def fabric_set_global_auditor(actor_id: str, user_id: str, reason: str, active: bool):
     return _invoke("workspace_governance", "SetGlobalAuditor", [actor_id, user_id, reason, str(active).lower()])
+
+
+def fabric_get_report(report_id: str):
+    return _query("audit_registry", "GetReport", [report_id])
+
+
+def fabric_list_reports(auditor_id: str):
+    return _query("audit_registry", "ListReports", [auditor_id])
+
+
+def fabric_anchor_report(report_id: str, report: dict):
+    _invoke("audit_registry", "AnchorReport", [
+        report_id, report["auditor_id"], json.dumps(report["workspace_ids"]),
+        report["cid"], report["sha256"], report["key_id"],
+    ])
+    return fabric_get_report(report_id)

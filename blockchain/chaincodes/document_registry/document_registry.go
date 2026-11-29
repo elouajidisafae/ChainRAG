@@ -421,7 +421,22 @@ func (s *SmartContract) VerifyIntegrity(ctx contractapi.TransactionContextInterf
 }
 
 func (s *SmartContract) GetDocumentHistory(ctx contractapi.TransactionContextInterface, docID string) ([]HistoryQueryResult, error) {
-	iterator, err := ctx.GetStub().GetHistoryForKey(docID)
+	return readDocumentHistory(ctx, docID)
+}
+
+func (s *SmartContract) GetDocumentVersionHistory(ctx contractapi.TransactionContextInterface, docID, version string) ([]HistoryQueryResult, error) {
+	if _, err := s.GetDocumentVersion(ctx, docID, version); err != nil {
+		return nil, err
+	}
+	key, err := versionKey(ctx, docID, version)
+	if err != nil {
+		return nil, err
+	}
+	return readDocumentHistory(ctx, key)
+}
+
+func readDocumentHistory(ctx contractapi.TransactionContextInterface, key string) ([]HistoryQueryResult, error) {
+	iterator, err := ctx.GetStub().GetHistoryForKey(key)
 	if err != nil {
 		return nil, err
 	}
@@ -441,7 +456,7 @@ func (s *SmartContract) GetDocumentHistory(ctx contractapi.TransactionContextInt
 			}
 		}
 
-		txTime := time.Unix(response.Timestamp.Seconds, int64(response.Timestamp.Nanos)).UTC().Format(time.RFC3339)
+		txTime := time.Unix(response.Timestamp.Seconds, int64(response.Timestamp.Nanos)).UTC().Format(time.RFC3339Nano)
 
 		records = append(records, HistoryQueryResult{
 			TxId:      response.TxId,

@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from fastapi import FastAPI, Header, HTTPException
 
 from audit.org2.audit_verifier import IPFS_API, query_org2
+from audit.report_contract import ReportToSign, key_id
 from audit.signed_integrity import FORMAT, VerificationRequest, canonical_bytes
 from chainrag_rag.config import Settings
 from chainrag_rag.contracts.chunk_merkle import FORMAT as MERKLE_FORMAT
@@ -98,5 +99,13 @@ def create_app() -> FastAPI:
             raise HTTPException(502, "Unable to verify the requested version.") from exc
         signature = base64.b64encode(key.sign(canonical_bytes(report))).decode("ascii")
         return {"attestation": report, "signature": signature}
+
+    @app.post("/sign-report")
+    def sign_report(request: ReportToSign, authorization: str = Header(default="")):
+        if not hmac.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
+            raise HTTPException(401, "Internal verifier authorization required.")
+        report = request.model_dump()
+        signature = base64.b64encode(key.sign(canonical_bytes(report))).decode("ascii")
+        return {"report": report, "key_id": key_id(key.public_key()), "signature": signature}
 
     return app

@@ -10,6 +10,7 @@ const actionLabels: Record<string, string> = {
   document_approved: 'Document approved',
   document_rejected: 'Document rejected',
   document_revoked: 'Document revoked',
+  audit_report_created: 'Audit report created',
   document_audited: 'Document audited',
   document_anchored: 'Document audit anchored',
   receipt_verified: 'Receipt verified',

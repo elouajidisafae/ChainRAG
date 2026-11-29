@@ -56,10 +56,14 @@ def build_chunk_proofs(chunks: Sequence[ChunkLeaf]) -> tuple[str, list[list[str]
 
 def verify_chunk_proof(chunk: ChunkLeaf, proof: Sequence[str], count: int, expected_root: str) -> bool:
     """Recalcule la feuille à partir du texte et compare à une racine de confiance."""
-    index = chunk.chunk_index
-    if not 0 <= index < count < 2**64 or len(proof) != (count - 1).bit_length():
+    return verify_leaf_proof(chunk.digest(), chunk.chunk_index, proof, count, expected_root)
+
+
+def verify_leaf_proof(digest: bytes, index: int, proof: Sequence[str], count: int, expected_root: str) -> bool:
+    """Verify a recorded leaf digest against a trusted root."""
+    if len(digest) != 32 or not 0 <= index < count < 2**64 or len(proof) != (count - 1).bit_length():
         return False
-    digest, width = chunk.digest(), count
+    width = count
     for encoded in proof:
         if not isinstance(encoded, str) or len(encoded) != 64:
             return False

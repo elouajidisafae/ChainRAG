@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, SecretStr, TypeAdapter
 
 from audit.qdrant_integrity import inspect_index, manifest_count
 from audit.signed_integrity import AuditChallenge, IndexObservation, VerificationRequest, canonical_bytes, load_verifier_key, verify_attestation
+from backend.audit_reports import register_audit_reports
 from backend.maintenance import ServiceCheck, collect_service_checks
 
 from chainrag_rag.adapters.fabric_status import FabricDocumentStatus
@@ -607,6 +608,9 @@ def create_app() -> FastAPI:
     def audit_document_version(
         workspace_id: str, doc_id: str, version: int, request: AuditChallenge, user_id: str = Depends(require_user),
     ):
+        return verify_document_for_audit(workspace_id, doc_id, version, request, user_id)
+
+    def verify_document_for_audit(workspace_id, doc_id, version, request, user_id, *, active_index_only=False):
         if history is None:
             raise HTTPException(403, "Audit requires an authenticated account.")
         verifier_url = os.environ.get("CHAINRAG_AUDIT_VERIFIER_URL", "")
@@ -629,7 +633,7 @@ def create_app() -> FastAPI:
             key = load_verifier_key(public_key)
             if not history.claim_audit_nonce(user_id, request.nonce):
                 raise HTTPException(409, "This audit challenge has already been used.")
-            observation = audit_index(record)
+            observation = audit_index(record) if not active_index_only or record["status"] == "APPROVED" else None
             verification.qdrant = observation
             with httpx.Client(base_url=verifier_url, timeout=75) as verifier:
                 envelope = verifier.post("/verify", json=verification.model_dump(), headers={
@@ -637,10 +641,12 @@ def create_app() -> FastAPI:
                 }).raise_for_status().json()
             scope = {
                 **verification.binding(), "fabric_state_sha256": sha256_hex(canonical_bytes(record)),
-                "qdrant": {"observed_by": "backend", **observation.model_dump()},
             }
+            if observation is not None:
+                scope["qdrant"] = {"observed_by": "backend", **observation.model_dump()}
             verify_attestation(envelope, scope, key)
-            record_activity(user_id, workspace_id, "document_audited", f"{doc_id} · v{version}", envelope["attestation"]["result"])
+            if not active_index_only:
+                record_activity(user_id, workspace_id, "document_audited", f"{doc_id} · v{version}", envelope["attestation"]["result"])
             return {"attestation": envelope["attestation"], "signature": envelope["signature"]}
         except (httpx.HTTPError, ImportError, TypeError, ValueError, OSError) as exc:
             raise HTTPException(502, "The version could not be verified against Fabric.") from exc
@@ -1657,4 +1663,6 @@ def create_app() -> FastAPI:
                         receipt.json().get("tx_id") if receipt.headers.get("content-type", "").startswith("application/json") else None)
         return {"doc_id": doc_id, "workspace_id": workspace_id, "status": "REVOKED"}
 
+    register_audit_reports(app, gateway_url, history, require_user, fetch_workspaces, fetch_version,
+                           verify_document_for_audit, verify_case_history, query_anchor_state, record_activity)
     return app

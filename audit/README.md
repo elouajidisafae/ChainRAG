@@ -118,3 +118,54 @@ Si la définition `audit_registry` initiale (séquence 1) est déjà déployée,
 ```
 
 Redémarrer la passerelle et le backend. Dans **Audit → Query audit log → Find query**, charger le journal par son **Query ID** et cliquer sur **Anchor query log in Fabric**. Rechercher à nouveau le même ID pour voir **Matches Fabric anchor** et l’ID de transaction. Fabric conserve l’empreinte, l’identifiant de requête, le workspace et la transaction. PostgreSQL conserve le journal. Si le journal change ensuite, l’interface affiche **Does not match Fabric anchor** et l’empreinte d’origine reste inscrite. La comparaison atteste l’état du journal à l’ancrage, qui dépend du backend et de la passerelle autorisés.
+
+## Rapports d’audit signés par périmètre
+
+L’interface **Audit → Run audit** propose **Document version**, **Single workspace**, **Selected workspaces** et **All workspaces**. Pour un audit documentaire ancien, renseigner le nom d’origine si ChainRAG ne le connaît pas. Les autres périmètres acceptent des dates UTC inclusives. Les rapports consolidés affichent les résultats par espace et signalent les preuves manquantes et les limites de couverture.
+
+Sur un canal existant, mettre à niveau **audit_registry** et **document_registry** avec leur prochaine séquence respective. Les transactions précédentes restent disponibles. Depuis le réseau de test, utiliser le même environnement Org1 que pour les opérations Fabric habituelles.
+
+```bash
+cd ~/chainrag/fabric/fabric-samples/test-network
+export PATH="$PWD/../bin:$PATH"
+export FABRIC_CFG_PATH="$PWD/../config"
+export CORE_PEER_TLS_ENABLED=true
+export CORE_PEER_LOCALMSPID=Org1MSP
+export CORE_PEER_ADDRESS=localhost:7051
+export CORE_PEER_MSPCONFIGPATH="$PWD/organizations/peerOrganizations/org1.example.com/users/Admin@org1.example.com/msp"
+export CORE_PEER_TLS_ROOTCERT_FILE="$PWD/organizations/peerOrganizations/org1.example.com/peers/peer0.org1.example.com/tls/ca.crt"
+peer lifecycle chaincode querycommitted -C chainrag-channel
+```
+
+Remplacer les valeurs de `audit_next` et `document_next` par les séquences calculées séparément à partir de cette sortie avant de déployer.
+
+```bash
+read -r -p 'Next audit_registry sequence: ' audit_next
+read -r -p 'Next document_registry sequence: ' document_next
+./network.sh deployCC -ccn audit_registry \
+  -ccp ../../../blockchain/chaincodes/audit_registry -ccl go \
+  -c chainrag-channel -ccv "audit-report-$audit_next" -ccs "$audit_next"
+./network.sh deployCC -ccn document_registry \
+  -ccp ../../../blockchain/chaincodes/document_registry -ccl go \
+  -c chainrag-channel -ccv "audit-history-$document_next" -ccs "$document_next"
+```
+
+Dans le terminal du **backend** sur `8002`, garder les réglages existants et ajouter une clé de chiffrement persistante.
+
+```bash
+mkdir -p "$HOME/.chainrag-audit"
+(umask 077; set -o noclobber; openssl rand -hex 32 > "$HOME/.chainrag-audit/report-aes-key")
+export CHAINRAG_AUDIT_REPORT_KEY_FILE="$HOME/.chainrag-audit/report-aes-key"
+```
+
+Créer cette clé une seule fois et la conserver pour relire les rapports. Le backend utilise aussi la clé publique, l’URL et le jeton du vérificateur existants. Dans le terminal de la **passerelle** sur `8001`, ajouter le même jeton avant de redémarrer.
+
+```bash
+export CHAINRAG_AUDIT_SERVICE_TOKEN="$(cat "$HOME/.chainrag-audit/service-token")"
+```
+
+Redémarrer la passerelle, le backend sur `8002` et le vérificateur sur `8003`, puis actualiser le frontend. Le compte émetteur peut relire ses rapports tant qu’il possède le rôle Auditor sur tous les espaces inclus. Les reçus téléchargés sont des rapports déchiffrés contenant des preuves d’audit et doivent être conservés dans un emplacement autorisé.
+
+Pour valider le parcours, exécuter d’abord **Single workspace → Access governance**. Contrôler la présence d’un **IPFS CID**, d’un **Report SHA-256** et d’un **Fabric transaction ID**. Rouvrir le rapport dans **Audit reports**. Le télécharger et l’importer dans **Verify report**, puis refaire le test après modification d’un champ du JSON. La copie modifiée doit être rejetée. Répéter avec deux espaces via **Selected workspaces**, puis avec **All workspaces**. **Evidence tools** donne accès aux outils d’audit document, requête et correction existants.
+
+La période sélectionne les versions par leur dépôt ou par les événements Fabric disponibles, les décisions de rôle par leur date et les requêtes et signalements par leur date initiale. Les constats reflètent les preuves disponibles lors de l’audit. Les anciens journaux RAG sans empreinte de feuille Merkle restent consultables et sont signalés lorsque leur preuve ne peut pas être recalculée. Les limites de volume et de durée donnent lieu à des constats de couverture partielle.

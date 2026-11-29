@@ -194,6 +194,14 @@ def activate_version(doc_id: str, version: str, req: ActivateVersionPayload):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@app.get("/fabric/documents/{doc_id}/versions/{version}/history")
+def get_document_version_history(doc_id: str, version: str):
+    try:
+        return fabric_client.fabric_get_document_version_history(doc_id, version) or []
+    except (RuntimeError, OSError, ValueError) as exc:
+        raise HTTPException(502, "Could not read version history from Fabric.") from exc
+
+
 @app.get("/fabric/documents/{doc_id}/versions/{version}")
 def get_version(doc_id: str, version: str):
     try:
@@ -425,3 +433,46 @@ def set_global_auditor(req: GlobalAuditorPayload):
         raise HTTPException(502, "Fabric did not confirm the global audit assignment.") from exc
     except Exception as exc:
         raise HTTPException(502, "Fabric did not confirm the global audit assignment.") from exc
+
+
+class ReportAnchorPayload(BaseModel):
+    auditor_id: str = Field(min_length=1, max_length=128)
+    workspace_ids: list[str] = Field(min_length=1, max_length=100)
+    cid: str = Field(pattern=r"^[a-zA-Z0-9]{32,128}$")
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    key_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+def require_audit_report_backend(authorization: str = Header(default="")):
+    token = os.environ.get("CHAINRAG_AUDIT_SERVICE_TOKEN", "")
+    if len(token) < 32:
+        raise HTTPException(503, "The audit report service token is not configured.")
+    if not hmac.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
+        raise HTTPException(403, "Audit report anchoring is reserved for the application backend.")
+
+
+@app.put("/fabric/audit/reports/{report_id}", dependencies=[Depends(require_audit_report_backend)])
+def anchor_audit_report(report_id: UUID, request: ReportAnchorPayload):
+    try:
+        return fabric_client.fabric_anchor_report(str(report_id), request.model_dump())
+    except (RuntimeError, OSError, ValueError) as exc:
+        raise HTTPException(502, "Fabric did not confirm the report anchor.") from exc
+
+
+@app.get("/fabric/audit/reports/{report_id}")
+def get_audit_report(report_id: UUID):
+    try:
+        anchor = fabric_client.fabric_get_report(str(report_id))
+    except (RuntimeError, OSError, ValueError) as exc:
+        raise HTTPException(502, "Could not read the report anchor.") from exc
+    if not anchor:
+        raise HTTPException(404, "Report anchor not found.")
+    return anchor
+
+
+@app.get("/fabric/audit/reports")
+def list_audit_reports(auditor_id: str):
+    try:
+        return fabric_client.fabric_list_reports(auditor_id)
+    except (RuntimeError, OSError, ValueError) as exc:
+        raise HTTPException(502, "Could not list report anchors.") from exc
