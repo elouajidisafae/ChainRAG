@@ -97,11 +97,13 @@ WORKSPACE_LIST = TypeAdapter(list[WorkspaceAccess])
 
 class AdminUser(BaseModel):
     user_id: str
+    is_workspace_manager: bool = False
     is_system_admin: bool
     is_active: bool
 
 
 class CreateUserRequest(BaseModel):
+    is_workspace_manager: bool = Field(default=False, strict=True)
     user_id: str = Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.@-]*$")
     password: SecretStr
 
@@ -148,8 +150,9 @@ class MembershipChangeRequest(MemberAccountRequest):
     reason: Literal["ONBOARDING", "RESPONSIBILITY_CHANGE", "ACCESS_REVIEW", "OFFBOARDING", "AUDIT_MANDATE"]
 
 
-class GlobalAuditorRequest(MembershipChangeRequest):
+class GlobalAuditorRequest(MemberAccountRequest):
     active: bool
+    reason: Literal["AUDIT_MANDATE"] = "AUDIT_MANDATE"
 
 
 class AssignWorkspaceRoleRequest(MembershipChangeRequest):
@@ -417,10 +420,10 @@ def create_app() -> FastAPI:
         password = request.password.get_secret_value()
         if not 12 <= len(password) <= 256:
             raise HTTPException(422, "The password must contain 12 to 256 characters.")
-        account = history.create_account(request.user_id, password)
+        account = history.create_account(request.user_id, password, request.is_workspace_manager)
         if account is None:
             raise HTTPException(409, "An account with this ID already exists.")
-        record_activity(actor, None, "account_created", request.user_id, "created")
+        record_activity(actor, None, "account_created", request.user_id, "Workspace Manager" if request.is_workspace_manager else "created")
         return account
 
     @app.patch("/admin/users/{user_id}", response_model=AdminUser, dependencies=[Depends(require_system_admin)])
@@ -431,6 +434,14 @@ def create_app() -> FastAPI:
         record_activity(actor, None, "account_status", user_id, "active" if request.is_active else "disabled")
         return account
 
+    def manager_accounts(records):
+        owners = {item["owner_id"] for item in records if item["is_active"]}
+        return [
+            row["user_id"] for row in history.list_accounts()
+            if row["is_active"] and not row["is_system_admin"]
+            and (row["is_workspace_manager"] or row["user_id"] in owners)
+        ]
+
     @app.get("/admin/audit-access", dependencies=[Depends(require_system_admin)])
     def global_audit_access():
         try:
@@ -438,7 +449,7 @@ def create_app() -> FastAPI:
                 directory = gateway.get("/fabric/admin/audit-access").raise_for_status().json()
                 workspaces = gateway.get("/fabric/admin/workspaces").raise_for_status().json()
             accounts = [row["user_id"] for row in history.list_accounts()
-                        if row["is_active"] and not row["is_system_admin"]]
+                        if row["is_active"] and not row["is_system_admin"] and not row["is_workspace_manager"]]
             return {**directory, "accounts": accounts, "workspaces": [
                 {"workspace_id": item["workspace_id"], "name": item["name"]}
                 for item in workspaces if item["is_active"]
@@ -448,7 +459,11 @@ def create_app() -> FastAPI:
 
     @app.put("/admin/audit-access", dependencies=[Depends(require_system_admin)])
     def set_global_auditor(request: GlobalAuditorRequest, actor: str = Depends(require_user)):
-        if request.active and (request.user_id not in history.account_ids() or history.is_system_admin(request.user_id)):
+        if request.active and not any(
+            row["user_id"] == request.user_id and row["is_active"]
+            and not row["is_system_admin"] and not row["is_workspace_manager"]
+            for row in history.list_accounts()
+        ):
             raise HTTPException(422, "Select an active account dedicated to auditing.")
         try:
             with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
@@ -468,7 +483,7 @@ def create_app() -> FastAPI:
         try:
             with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
                 records = gateway.get("/fabric/admin/workspaces").raise_for_status().json()
-            return AdminWorkspaceList(workspaces=records, accounts=history.account_ids())
+            return AdminWorkspaceList(workspaces=records, accounts=manager_accounts(records))
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not load workspaces from Fabric.") from exc
 
@@ -477,11 +492,12 @@ def create_app() -> FastAPI:
         name = request.name.strip()
         if not name:
             raise HTTPException(422, "Enter a workspace name.")
-        if request.owner_id not in history.account_ids():
-            raise HTTPException(422, "The workspace manager must be an existing account.")
         workspace_id = f"WS_{uuid4().hex}"
         try:
             with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
+                records = gateway.get("/fabric/admin/workspaces").raise_for_status().json()
+                if request.owner_id not in manager_accounts(records):
+                    raise HTTPException(422, "Select an active Workspace Manager account.")
                 result = gateway.post("/fabric/workspaces", json={
                     "workspace_id": workspace_id, "name": name, "owner_id": request.owner_id, "actor_id": actor,
                 }).raise_for_status().json()
@@ -497,13 +513,14 @@ def create_app() -> FastAPI:
         try:
             with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
                 directory = gateway.get(f"/fabric/workspaces/{quote(workspace_id, safe='')}/members").raise_for_status().json()
+                records = gateway.get("/fabric/admin/workspaces").raise_for_status().json()
             members = [row for row in directory["members"] if row["workspace_id"] == workspace_id]
             owner = directory["owner_id"]
             occupied = {row["user_id"] for row in members if row["status"] == "ACTIVE"}
             return {
                 "owner_id": owner,
                 "auditors": [row for row in members if row["role"] == "Auditor"],
-                "available_accounts": [user for user in history.account_ids() if user != owner and user not in occupied],
+                "available_accounts": [user for user in manager_accounts(records) if user != owner and user not in occupied],
             }
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             raise HTTPException(502, "Could not load workspace access.") from exc
@@ -516,6 +533,10 @@ def create_app() -> FastAPI:
             raise HTTPException(422, "Replace the workspace manager by nominating a new account.")
         try:
             with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
+                if request.role == "Workspace Manager":
+                    records = gateway.get("/fabric/admin/workspaces").raise_for_status().json()
+                    if request.user_id not in manager_accounts(records):
+                        raise HTTPException(422, "Select an active Workspace Manager account.")
                 result = gateway.put(f"/fabric/admin/workspaces/{quote(workspace_id, safe='')}/access", json={**request.model_dump(), "actor_id": actor})
                 if result.status_code == 409:
                     raise HTTPException(409, "Fabric rejected the workspace assignment.")

@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS chat_users (
     user_id text PRIMARY KEY,
     password_hash text NOT NULL
 );
+ALTER TABLE chat_users ADD COLUMN IF NOT EXISTS is_workspace_manager boolean NOT NULL DEFAULT false;
 ALTER TABLE chat_users ADD COLUMN IF NOT EXISTS is_system_admin boolean NOT NULL DEFAULT false;
 ALTER TABLE chat_users ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true;
 CREATE TABLE IF NOT EXISTS chat_sessions (
@@ -157,23 +158,23 @@ class HistoryStore:
     def list_accounts(self) -> list[dict]:
         with self.connect() as db:
             return db.execute("""
-                SELECT user_id, is_system_admin, is_active FROM chat_users ORDER BY user_id
+                SELECT user_id, is_system_admin, is_workspace_manager, is_active FROM chat_users ORDER BY user_id
             """).fetchall()
 
-    def create_account(self, user_id: str, password: str) -> dict | None:
+    def create_account(self, user_id: str, password: str, is_workspace_manager: bool = False) -> dict | None:
         digest = hash_password(password)
         with self.connect() as db:
             return db.execute("""
-                INSERT INTO chat_users (user_id, password_hash) VALUES (%s, %s)
+                INSERT INTO chat_users (user_id, password_hash, is_workspace_manager) VALUES (%s, %s, %s)
                 ON CONFLICT (user_id) DO NOTHING
-                RETURNING user_id, is_system_admin, is_active
-            """, (user_id, digest)).fetchone()
+                RETURNING user_id, is_system_admin, is_workspace_manager, is_active
+            """, (user_id, digest, is_workspace_manager)).fetchone()
 
     def set_account_active(self, user_id: str, is_active: bool) -> dict | None:
         with self.connect() as db:
             account = db.execute("""
                 UPDATE chat_users SET is_active = %s WHERE user_id = %s AND NOT is_system_admin
-                RETURNING user_id, is_system_admin, is_active
+                RETURNING user_id, is_system_admin, is_workspace_manager, is_active
             """, (is_active, user_id)).fetchone()
             if account is not None and not is_active:
                 db.execute("DELETE FROM chat_sessions WHERE user_id = %s", (user_id,))

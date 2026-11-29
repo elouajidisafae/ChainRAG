@@ -10,7 +10,7 @@ type WorkspaceDirectory = { workspaces: WorkspaceRecord[]; accounts: string[] };
 function adminError(status: number) {
   if (status === 401) return 'Your session has expired. Reload the page to sign in again.';
   if (status === 403) return 'System administrator access is required.';
-  if (status === 422) return 'Enter a workspace name and select an existing account.';
+  if (status === 422) return 'Enter a workspace name and select an active Workspace Manager account.';
   return 'Could not complete the request. Check the backend and Fabric gateway.';
 }
 
@@ -125,9 +125,10 @@ export function AdminWorkspaces({ onBusy, onCreated, managersOnly }: {
               onChange={(event) => setName(event.target.value)} /></label>
             <label>Workspace manager<select className="workspace-select" required value={owner} disabled={pending}
               onChange={(event) => setOwner(event.target.value)}>
-              <option value="">Select an account</option>
+              <option value="">Select a manager account</option>
               {directory.accounts.map((account) => <option key={account} value={account}>{account}</option>)}
             </select></label>
+            {directory.accounts.length === 0 && <p>Go to Users → Accounts to create a manager account.</p>}
             <button className="upload-submit" disabled={pending || !owner || !name.trim()}>
               <Plus size={17} /> {pending ? 'Creating…' : 'Create workspace'}
             </button>

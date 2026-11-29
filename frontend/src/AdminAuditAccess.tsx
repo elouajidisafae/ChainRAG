@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ShieldCheck } from 'lucide-react';
-import { RoleTransactionDialog, roleReasons } from './RoleHistory';
+import { RoleTransactionDialog } from './RoleHistory';
 import type { RoleChange } from './RoleHistory';
 import { WorkspaceDialog } from './WorkspaceDialog';
 
@@ -16,7 +16,6 @@ export function AdminAuditAccess({ onBusy, onChanged }: { onBusy: (busy: boolean
   const [account, setAccount] = useState('');
   const [newAccount, setNewAccount] = useState(false);
   const [password, setPassword] = useState('');
-  const [reason, setReason] = useState('AUDIT_MANDATE');
   const [transaction, setTransaction] = useState<RoleChange>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -39,7 +38,6 @@ export function AdminAuditAccess({ onBusy, onChanged }: { onBusy: (busy: boolean
     setAccount(user);
     setNewAccount(false);
     setPassword('');
-    setReason(action === 'assign' ? 'AUDIT_MANDATE' : 'ACCESS_REVIEW');
     setError('');
     setNotice('');
   }
@@ -48,7 +46,7 @@ export function AdminAuditAccess({ onBusy, onChanged }: { onBusy: (busy: boolean
     event.preventDefault();
     const active = mode === 'assign';
     const userId = account.trim();
-    if (!userId || !reason || pending) return;
+    if (!userId || pending) return;
     setPending(true);
     onBusy(true);
     setError('');
@@ -65,7 +63,7 @@ export function AdminAuditAccess({ onBusy, onChanged }: { onBusy: (busy: boolean
       }
       const response = await fetch(endpoint, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: userId, active, reason }),
+        body: JSON.stringify({ user_id: userId, active, reason: "AUDIT_MANDATE" }),
       });
       if (!response.ok) throw new Error(response.status === 409
         ? 'Choose a dedicated audit account without an active operational role.' : 'Could not update the global mandate.');
@@ -142,10 +140,7 @@ export function AdminAuditAccess({ onBusy, onChanged }: { onBusy: (busy: boolean
           </> : <label>Account<select className="workspace-select" required value={account} disabled={pending} onChange={event => setAccount(event.target.value)}>
             <option value="">Select an account</option>{eligible.map(user => <option key={user}>{user}</option>)}
           </select></label>)}
-          <label>Reason<select className="workspace-select" value={reason} disabled={pending} onChange={event => setReason(event.target.value)}>
-            {Object.entries(roleReasons).filter(([key]) => ['AUDIT_MANDATE', 'ACCESS_REVIEW', 'OFFBOARDING'].includes(key))
-              .map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </select></label>
+          <p>Reason <strong>Audit mandate</strong></p>
           {account && <p><strong>{account} → Auditor → All active workspaces</strong></p>}
           {error && <p className="error" role="alert">{error}</p>}
           <button className={mode === 'assign' ? 'upload-submit' : 'outline-button revoke-action'} disabled={pending || !account.trim()}>

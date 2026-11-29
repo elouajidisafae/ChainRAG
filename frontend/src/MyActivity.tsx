@@ -74,7 +74,7 @@ export function MyActivity({ admin, initialWorkspace, onOpenConversation }: {
   const selectedCount = action === 'all' ? total : counts.find(item => item.action === action)?.count ?? 0;
 
   return <main className="main">
-    <header className="topbar"><div className="topbar-title"><Activity size={18} /><h1>My Activity</h1></div></header>
+    <header className="topbar"><div className="topbar-title"><Activity size={18} /><h1>{admin ? 'Activity' : 'My Activity'}</h1></div></header>
     <div className="documents-content activity-dashboard">
       <section className={`upload-card activity-filters ${admin ? "activity-filters-admin" : ""}`} aria-label="Activity filters">
         {!admin && (data && data.workspaces.length === 1

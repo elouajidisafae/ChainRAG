@@ -196,15 +196,29 @@ def test_private_history_on_postgresql(monkeypatch):
         assert administrator.put("/admin/audit-access", json={
             "user_id": auditor, "active": True, "reason": "AUDIT_MANDATE",
         }).json() == {"status": "ACTIVE"}
-        created_ws = administrator.post("/admin/workspaces", json={"name": "Finance", "owner_id": bob})
-        assert created_ws.status_code == 201 and created_ws.json()["owner_id"] == bob
+        assert administrator.put("/admin/audit-access", json={
+            "user_id": auditor, "active": False, "reason": "OFFBOARDING",
+        }).status_code == 422
+        manager = f"manager-{uuid4()}"
+        new_manager = administrator.post("/admin/users", json={
+            "user_id": manager, "password": password, "is_workspace_manager": True,
+        })
+        assert new_manager.status_code == 201 and new_manager.json()["is_workspace_manager"]
+        candidates = administrator.get("/admin/workspaces").json()["accounts"]
+        assert manager in candidates and bob not in candidates
+        assert administrator.post("/admin/workspaces", json={"name": "Blocked", "owner_id": bob}).status_code == 422
+        assert administrator.put("/admin/audit-access", json={
+            "user_id": manager, "active": True,
+        }).status_code == 422
+        created_ws = administrator.post("/admin/workspaces", json={"name": "Finance", "owner_id": manager})
+        assert created_ws.status_code == 201 and created_ws.json()["owner_id"] == manager
         assert created_ws.json()["workspace_id"].startswith("WS_")
         assert administrator.get("/admin/workspaces").json()["workspaces"] == [created_ws.json()]
         new_id = f"created-{uuid4()}"
         assert administrator.post("/admin/users", json={"user_id": new_id, "password": "short"}).status_code == 422
         new_account = administrator.post("/admin/users", json={"user_id": new_id, "password": password})
         assert new_account.status_code == 201
-        assert new_account.json() == {"user_id": new_id, "is_system_admin": False, "is_active": True}
+        assert new_account.json() == {"user_id": new_id, "is_system_admin": False, "is_workspace_manager": False, "is_active": True}
         assert administrator.post("/admin/users", json={"user_id": new_id, "password": password}).status_code == 409
         assert added_user.post("/auth/login", json={"user_id": new_id, "password": password}).status_code == 200
         token = added_user.cookies[app.SESSION_COOKIE]
@@ -312,7 +326,12 @@ def test_private_history_on_postgresql(monkeypatch):
         change = {"user_id": auditor, "role": "Auditor", "active": True, "reason": "AUDIT_MANDATE"}
         assert first.put(admin_access, json=change).status_code == 403
         assert administrator.put(admin_access, json=change).status_code == 200
-        assert administrator.get(admin_access).json()["auditors"][0]["user_id"] == auditor
+        workspace_access = administrator.get(admin_access).json()
+        assert workspace_access["auditors"][0]["user_id"] == auditor
+        assert manager in workspace_access["available_accounts"] and bob not in workspace_access["available_accounts"]
+        assert administrator.put(admin_access, json={
+            "user_id": bob, "role": "Workspace Manager", "active": True, "reason": "ONBOARDING",
+        }).status_code == 422
         assert auditor not in first.get(member_path).json()["available_accounts"]
         assert all(item["role"] in {"End User", "Document Manager"} for item in first.get(member_path).json()["members"])
 

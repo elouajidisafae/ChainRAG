@@ -481,10 +481,16 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
             aria-current={showMembers ? 'page' : undefined} onClick={() => openPage('members')}><Users size={16} /> Members</button>}
           {auditWorkspaces.length > 0 && <button className="outline-button" disabled={pending || uploading}
             aria-current={showAudit ? 'page' : undefined} onClick={() => openPage('audit')}><ShieldCheck size={16} /> Audit</button>}
+          {session.is_system_admin && (['workspaces', 'users', 'maintenance'] as const).map(page =>
+            <button key={page} className="outline-button" disabled={pending || uploading}
+              aria-current={showAdmin && adminPage === page ? 'page' : undefined}
+              onClick={() => { setAdminPage(page); openPage('admin'); }}>
+              {{ workspaces: 'Workspaces', users: 'Users', maintenance: 'Maintenance' }[page]}
+            </button>)}
           {session.history_enabled && <button className="outline-button" disabled={pending || uploading}
-            aria-current={showActivity ? 'page' : undefined} onClick={() => openPage('activity')}>My Activity</button>}
-          {session.is_system_admin && <button className="outline-button" disabled={pending || uploading}
-            aria-current={showAdmin ? 'page' : undefined} onClick={() => openPage('admin')}><ShieldCheck size={16} /> Administration</button>}
+            aria-current={showActivity ? 'page' : undefined} onClick={() => openPage('activity')}>
+            {session.is_system_admin ? 'Activity' : 'My Activity'}
+          </button>}
         </nav>
         <div className="account-actions">
           <button type="button" className="icon-button theme-toggle" onClick={onThemeChange}
@@ -498,14 +504,6 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
           </>}
         </div>
       </header>
-      {showAdmin && <nav className="admin-nav admin-tabs" aria-label="Administration pages">
-          <button className="outline-button" disabled={uploading} aria-current={adminPage === 'workspaces' ? 'page' : undefined}
-            onClick={() => setAdminPage('workspaces')}>Workspaces</button>
-          <button className="outline-button" disabled={uploading} aria-current={adminPage === 'users' ? 'page' : undefined}
-            onClick={() => setAdminPage('users')}>Users</button>
-          <button className="outline-button" disabled={uploading} aria-current={adminPage === 'maintenance' ? 'page' : undefined}
-            onClick={() => setAdminPage('maintenance')}>Maintenance</button>
-        </nav>}
       {showAdmin && adminPage === 'users' && <nav className="admin-nav admin-tabs admin-user-tabs" aria-label="User management">
         {([['accounts', 'Accounts'], ['managers', 'Manager access'], ['auditors', 'Audit access']] as const).map(([id, label]) =>
           <button key={id} className="outline-button" disabled={uploading} aria-current={adminUserPage === id ? 'page' : undefined}

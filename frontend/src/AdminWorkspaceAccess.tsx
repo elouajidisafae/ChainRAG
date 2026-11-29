@@ -70,7 +70,7 @@ export function AdminWorkspaceAccess({ workspace, name, onClose, onChanged, onBu
       <dl className="version-evidence"><div><dt>Workspace manager</dt><dd>{access.owner_id}</dd></div></dl>
       <form className="upload-form review-form" onSubmit={assign}>
         <label>Account<select required value={account} disabled={pending} className="workspace-select" onChange={event => setAccount(event.target.value)}>
-          <option value="">Select an account</option>
+          <option value="">Select a manager account</option>
           {access.available_accounts.map(user => <option key={user}>{user}</option>)}
         </select></label>
         <p className="source-meta">The new Workspace Manager takes over this workspace. The previous manager loses access.</p>
