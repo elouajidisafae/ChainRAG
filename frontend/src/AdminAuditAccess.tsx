@@ -6,7 +6,7 @@ import type { RoleChange } from './RoleHistory';
 import { WorkspaceDialog } from './WorkspaceDialog';
 
 type Mandate = { user_id: string; status: 'ACTIVE' | 'REVOKED'; assigned_at: string };
-type Directory = { auditors: Mandate[]; accounts: string[]; history: RoleChange[] };
+type Directory = { auditors: Mandate[]; history: RoleChange[] };
 
 export function AdminAuditAccess({ onBusy, onChanged }: { onBusy: (busy: boolean) => void; onChanged: () => void }) {
   const [directory, setDirectory] = useState<Directory>();
@@ -14,7 +14,7 @@ export function AdminAuditAccess({ onBusy, onChanged }: { onBusy: (busy: boolean
   const [status, setStatus] = useState('all');
   const [mode, setMode] = useState<'assign' | 'remove' | null>(null);
   const [account, setAccount] = useState('');
-  const [newAccount, setNewAccount] = useState(false);
+  const [createdAccount, setCreatedAccount] = useState('');
   const [password, setPassword] = useState('');
   const [transaction, setTransaction] = useState<RoleChange>();
   const [pending, setPending] = useState(false);
@@ -35,8 +35,7 @@ export function AdminAuditAccess({ onBusy, onChanged }: { onBusy: (busy: boolean
 
   function open(action: 'assign' | 'remove', user = '') {
     setMode(action);
-    setAccount(user);
-    setNewAccount(false);
+    setAccount(action === 'assign' ? createdAccount : user);
     setPassword('');
     setError('');
     setNotice('');
@@ -46,19 +45,20 @@ export function AdminAuditAccess({ onBusy, onChanged }: { onBusy: (busy: boolean
     event.preventDefault();
     const active = mode === 'assign';
     const userId = account.trim();
-    if (!userId || pending) return;
+    if (!userId || pending || (active && !createdAccount && password.length < 12)) return;
     setPending(true);
     onBusy(true);
     setError('');
+    let accountCreated = Boolean(active && createdAccount);
     try {
-      if (active && newAccount) {
+      if (active && !accountCreated) {
         const response = await fetch('/api/admin/users', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ user_id: userId, password }),
         });
         if (!response.ok) throw new Error(response.status === 409 ? 'This account already exists.' : 'Could not create the account.');
-        setDirectory(previous => previous && { ...previous, accounts: [...previous.accounts, userId] });
-        setNewAccount(false);
+        accountCreated = true;
+        setCreatedAccount(userId);
         setPassword('');
       }
       const response = await fetch(endpoint, {
@@ -68,11 +68,13 @@ export function AdminAuditAccess({ onBusy, onChanged }: { onBusy: (busy: boolean
       if (!response.ok) throw new Error(response.status === 409
         ? 'Choose a dedicated audit account without an active operational role.' : 'Could not update the global mandate.');
       setNotice(active ? `${userId} now has audit access to all active workspaces.` : `Global audit access removed for ${userId}.`);
+      if (active) setCreatedAccount('');
       setMode(null);
       setReload(value => value + 1);
       onChanged();
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : 'Could not update audit access.');
+      const message = problem instanceof Error ? problem.message : 'Could not update audit access.';
+      setError(accountCreated ? `Account ${userId} was created. Retry granting the mandate. ${message}` : message);
     } finally {
       setPending(false);
       onBusy(false);
@@ -82,12 +84,11 @@ export function AdminAuditAccess({ onBusy, onChanged }: { onBusy: (busy: boolean
   const term = query.trim().toLowerCase();
   const rows = directory?.auditors.filter(item =>
     (status === 'all' || item.status === status) && item.user_id.toLowerCase().includes(term)) ?? [];
-  const eligible = directory?.accounts.filter(user => !directory.auditors.some(item => item.user_id === user && item.status === 'ACTIVE')) ?? [];
   const visibleUsers = new Set(rows.map(row => row.user_id));
 
   return <main className="main">
     <header className="topbar"><div className="topbar-title"><ShieldCheck size={18} /><h1>Audit access</h1></div>
-      <button className="upload-submit admin-primary-action" disabled={!directory || pending} onClick={() => open('assign')}>Assign auditor</button>
+      <button className="upload-submit admin-primary-action" disabled={!directory || pending} onClick={() => open('assign')}>{createdAccount ? 'Finish granting audit access' : 'Create auditor account'}</button>
     </header>
     <div className="documents-content">
       {!mode && error && <p className="error" role="alert">{error}</p>}
@@ -125,26 +126,21 @@ export function AdminAuditAccess({ onBusy, onChanged }: { onBusy: (busy: boolean
             </tr>)}</tbody></table></div>
         </section>
       </>}
-      {mode && <WorkspaceDialog label={mode === 'assign' ? 'Assign auditor' : 'Remove audit access'} busy={pending} onClose={() => setMode(null)}>
-        <div className="version-heading"><h2>{mode === 'assign' ? 'Assign auditor' : 'Remove audit access'}</h2>
+      {mode && <WorkspaceDialog label={mode === 'assign' ? 'Create auditor account' : 'Remove audit access'} busy={pending} onClose={() => setMode(null)}>
+        <div className="version-heading"><h2>{mode === 'assign' ? 'Create auditor account' : 'Remove audit access'}</h2>
           <button className="outline-button" disabled={pending} onClick={() => setMode(null)}>Close</button></div>
         <form className="upload-form review-form" onSubmit={save}>
-          {mode === 'assign' && <label>Account type<select className="workspace-select" value={newAccount ? 'new' : 'existing'} disabled={pending}
-            onChange={event => { setNewAccount(event.target.value === 'new'); setAccount(''); }}>
-            <option value="existing">Existing account</option><option value="new">Create account</option>
-          </select></label>}
-          {mode === 'assign' && (newAccount ? <>
-            <label>Account ID<input required maxLength={128} value={account} disabled={pending} onChange={event => setAccount(event.target.value)} /></label>
+          {mode === 'assign' && !createdAccount && <>
+            <label>Account ID<input required maxLength={128} pattern={"[a-zA-Z0-9][a-zA-Z0-9_.@\\-]*"}
+              value={account} disabled={pending} onChange={event => setAccount(event.target.value)} /></label>
             <label>Initial password<input type="password" autoComplete="new-password" required minLength={12} maxLength={256}
               value={password} disabled={pending} onChange={event => setPassword(event.target.value)} /></label>
-          </> : <label>Account<select className="workspace-select" required value={account} disabled={pending} onChange={event => setAccount(event.target.value)}>
-            <option value="">Select an account</option>{eligible.map(user => <option key={user}>{user}</option>)}
-          </select></label>)}
+          </>}
           <p>Reason <strong>Audit mandate</strong></p>
           {account && <p><strong>{account} → Auditor → All active workspaces</strong></p>}
           {error && <p className="error" role="alert">{error}</p>}
-          <button className={mode === 'assign' ? 'upload-submit' : 'outline-button revoke-action'} disabled={pending || !account.trim()}>
-            {mode === 'assign' ? 'Grant audit access' : 'Confirm removal'}</button>
+          <button className={mode === 'assign' ? 'upload-submit' : 'outline-button revoke-action'} disabled={pending || !account.trim() || (mode === 'assign' && !createdAccount && password.length < 12)}>
+            {mode === 'assign' ? (createdAccount ? 'Retry granting audit access' : 'Create account and grant audit access') : 'Confirm removal'}</button>
         </form>
       </WorkspaceDialog>}
       {transaction && <RoleTransactionDialog selected={transaction} onClose={() => setTransaction(undefined)} />}
