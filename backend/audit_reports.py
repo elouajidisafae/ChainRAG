@@ -58,6 +58,12 @@ class ReportReceipt(BaseModel):
     key_id: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+def fabric_timestamp_key(timestamp: str) -> tuple[datetime, str]:
+    """Order Fabric UTC timestamps through nanosecond precision, including on Python 3.10."""
+    seconds, _, fraction = timestamp.removesuffix("Z").partition(".")
+    return datetime.fromisoformat(seconds), fraction.ljust(9, "0")
+
+
 def summarize(findings):
     counts = Counter(item["status"] for item in findings)
     return {status: counts[status] for status in STATUSES}
@@ -189,7 +195,7 @@ def register_audit_reports(app, gateway_url, history, require_user, fetch_worksp
                     raise HTTPException(403, "Auditor access is required.")
                 rows = gateway.get("/fabric/audit/reports", params={"auditor_id": user_id}).raise_for_status().json()
             return sorted((row for row in rows if permitted(row, allowed, user_id)),
-                          key=lambda row: datetime.fromisoformat(row["recorded_at"]), reverse=True)
+                          key=lambda row: fabric_timestamp_key(row["recorded_at"]), reverse=True)
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             raise HTTPException(502, "Could not read audit report anchors from Fabric.") from exc
 

@@ -1,5 +1,5 @@
 """Collect scoped audit evidence without copying private conversations."""
-from datetime import datetime
+from datetime import date
 from secrets import token_hex
 from time import monotonic
 from urllib.parse import quote
@@ -20,7 +20,7 @@ EVIDENCE_ERRORS = (httpx.HTTPError, HTTPException, ValueError, KeyError, TypeErr
 def in_period(value, period):
     if not value:
         return not any(period.values())
-    day = datetime.fromisoformat(value.replace("Z", "+00:00")).date().isoformat()
+    day = date.fromisoformat(value[:10]).isoformat()
     return (not period["start"] or day >= period["start"]) and (not period["end"] or day <= period["end"])
 
 

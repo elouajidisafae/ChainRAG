@@ -66,7 +66,7 @@ def test_report_scope_encryption_and_verification(monkeypatch, tmp_path, scope, 
             if request.method == "PUT":
                 assert request.headers["Authorization"] == "Bearer test-token"
                 anchors[report_id] = {**json.loads(request.content), "report_id": report_id,
-                                      "recorded_at": "2026-11-29T12:00:00Z", "tx_id": "fabric-tx"}
+                                      "recorded_at": "2026-11-29T01:15:57.836362459Z", "tx_id": "fabric-tx"}
             return httpx.Response(200, json=anchors[report_id]) if report_id in anchors else httpx.Response(404)
         if path == "/fabric/documents/DOC/versions":
             return httpx.Response(200, json=[{"document": {
@@ -118,3 +118,12 @@ def test_report_scope_encryption_and_verification(monkeypatch, tmp_path, scope, 
         request["report_id"] = str(uuid4())
         request["scope"], request["workspace_ids"], request["document"] = "single", [expected[0]], None
         assert client.post("/audit/reports", json=request).status_code == 403
+
+
+
+def test_fabric_timestamp_order_keeps_nanoseconds():
+    timestamps = ["2026-11-29T01:15:57.836362459Z", "2026-11-29T01:15:57Z",
+                  "2026-11-29T01:15:57.836362458Z", "2026-11-29T01:15:57.9Z"]
+    assert sorted(timestamps, key=audit_reports.fabric_timestamp_key) == [
+        timestamps[1], timestamps[2], timestamps[0], timestamps[3],
+    ]
