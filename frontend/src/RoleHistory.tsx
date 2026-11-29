@@ -36,7 +36,7 @@ export function RoleTransactionDialog({ selected, onClose }: { selected: RoleCha
     </WorkspaceDialog>;
 }
 
-export function RoleHistory({ workspace, revision }: { workspace: string; revision: number }) {
+export function RoleHistory({ workspace, revision, role }: { workspace: string; revision: number; role?: string }) {
   const [rows, setRows] = useState<RoleChange[]>();
   const [error, setError] = useState(false);
   const [selected, setSelected] = useState<RoleChange>();
@@ -53,15 +53,17 @@ export function RoleHistory({ workspace, revision }: { workspace: string; revisi
     return () => controller.abort();
   }, [workspace, revision]);
 
+  const changes = role ? rows?.filter(row => row.previous_role === role || row.new_role === role) : rows;
+
   return <section aria-label="Role history" className="role-history">
     <h3>Role history</h3>
     {error ? <p className="error" role="alert">Could not read role history from Fabric.</p>
-      : !rows ? <p role="status">Loading role history…</p>
-      : rows.length === 0 ? <p className="source-meta">No role changes recorded since tracking was enabled.</p>
+      : !changes ? <p role="status">Loading role history…</p>
+      : changes.length === 0 ? <p className="source-meta">No role changes recorded since tracking was enabled.</p>
       : <div className="activity-table-wrap"><table className="activity-table workspace-table">
         <thead><tr><th scope="col">Date</th><th scope="col">Account</th><th scope="col">Previous role</th>
           <th scope="col">New role</th><th scope="col">Reason</th><th scope="col">Application actor</th><th scope="col">Fabric evidence</th></tr></thead>
-        <tbody>{rows.map(row => <tr key={`${row.tx_id}:${row.user_id}`}>
+        <tbody>{changes.map(row => <tr key={`${row.tx_id}:${row.user_id}`}>
           <td>{date(row)}</td><th scope="row">{row.user_id}</th>
           <td>{row.previous_role || 'None'}</td>
           <td><span className={`table-status table-status-${row.new_role ? 'approved' : 'revoked'}`}>

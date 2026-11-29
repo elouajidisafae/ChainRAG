@@ -85,8 +85,8 @@ export function AdminUsers({ onBusy }: { onBusy: (busy: boolean) => void }) {
   }
 
   return <main className="main">
-    <header className="topbar"><div className="topbar-title"><Users size={18} /><h1>User administration</h1></div>
-      <button className="outline-button" disabled={!accounts || requestPending} onClick={() => { setError(''); setCreating(true); }}>Create account</button>
+    <header className="topbar"><div className="topbar-title"><Users size={18} /><h1>User accounts</h1></div>
+      <button className="upload-submit admin-primary-action" disabled={!accounts || requestPending} onClick={() => { setError(''); setCreating(true); }}><UserPlus size={16} /> Create account</button>
     </header>
     <div className="documents-content">
       {!creating && error && <p className="error" role="alert">{error}</p>}

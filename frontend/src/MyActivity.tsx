@@ -37,7 +37,8 @@ type ActivityData = {
 
 const label = (value: string) => actionLabels[value] ?? value.replaceAll('_', ' ');
 
-export function MyActivity({ initialWorkspace, onOpenConversation }: {
+export function MyActivity({ admin, initialWorkspace, onOpenConversation }: {
+  admin: boolean;
   initialWorkspace: string;
   onOpenConversation: (workspace: string, conversation: string) => void;
 }) {
@@ -49,7 +50,8 @@ export function MyActivity({ initialWorkspace, onOpenConversation }: {
 
   useEffect(() => {
     const controller = new AbortController();
-    const params = new URLSearchParams({ workspace, action });
+    const params = new URLSearchParams({ action });
+    if (!admin) params.set('workspace', workspace);
     setError('');
     setLoading(true);
     fetch(`/api/activity?${params}`, { signal: controller.signal })
@@ -61,11 +63,11 @@ export function MyActivity({ initialWorkspace, onOpenConversation }: {
       .catch(() => { if (!controller.signal.aborted) { setData(undefined); setError('Could not load your activity.'); } })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [workspace, action]);
+  }, [admin, workspace, action]);
 
   const counts = data?.counts ?? [];
   const total = counts.reduce((sum, item) => sum + item.count, 0);
-  const conversationView = Boolean(data?.workspaces.some(item => item.role === 'End User' && (workspace === 'all' || item.workspace_id === workspace))) &&
+  const conversationView = !admin && Boolean(data?.workspaces.some(item => item.role === 'End User' && (workspace === 'all' || item.workspace_id === workspace))) &&
     (action === 'conversation' || (action === 'all' && counts.every(item => item.action === 'conversation')));
   const biggest = Math.max(1, ...counts.map(item => item.count));
   const showTransactions = Boolean(data?.entries.some(entry => entry.tx_id));
@@ -74,8 +76,8 @@ export function MyActivity({ initialWorkspace, onOpenConversation }: {
   return <main className="main">
     <header className="topbar"><div className="topbar-title"><Activity size={18} /><h1>My Activity</h1></div></header>
     <div className="documents-content activity-dashboard">
-      <section className="upload-card activity-filters" aria-label="Activity filters">
-        {data && !data.is_admin && data.workspaces.length === 1
+      <section className={`upload-card activity-filters ${admin ? "activity-filters-admin" : ""}`} aria-label="Activity filters">
+        {!admin && (data && data.workspaces.length === 1
           ? <div className="activity-workspace"><span>Workspace</span>
             <div className="workspace-current"><Layers3 size={16} /><strong>{data.workspaces[0].name}</strong></div>
           </div>
@@ -85,10 +87,9 @@ export function MyActivity({ initialWorkspace, onOpenConversation }: {
             setAction('all');
           }}>
             <option value="all">All workspaces</option>
-            {data?.is_admin && <option value="administration">Administration</option>}
             {data?.workspaces.map(item => <option key={item.workspace_id} value={item.workspace_id}>{item.name}</option>)}
           </select>
-        </label>}
+        </label>)}
         <label>Action
           <select className="workspace-select" value={action} onChange={event => setAction(event.target.value)}>
             <option value="all">All actions</option>
@@ -101,8 +102,8 @@ export function MyActivity({ initialWorkspace, onOpenConversation }: {
         <section className="activity-cards" aria-label="Activity overview">
           <div className="upload-card activity-metric"><MessageSquare size={19} /><span>Conversations</span>
             <strong>{counts.find(item => item.action === 'conversation')?.count ?? 0}</strong></div>
-          <div className="upload-card activity-metric"><Layers3 size={19} /><span>Accessible workspaces</span>
-            <strong>{data.workspaces.length}</strong></div>
+          {!admin && <div className="upload-card activity-metric"><Layers3 size={19} /><span>Accessible workspaces</span>
+            <strong>{data.workspaces.length}</strong></div>}
           <div className="upload-card activity-metric"><Clock size={19} /><span>Recorded activities</span><strong>{total}</strong></div>
         </section>
         {counts.length > 1 && !conversationView && <section className="upload-card" aria-labelledby="activity-breakdown">
@@ -118,7 +119,7 @@ export function MyActivity({ initialWorkspace, onOpenConversation }: {
           <div className="version-heading"><h2 id="recent-activity">{conversationView ? "Recent conversations" : "Recent activity"}</h2>
             <span className="source-meta">{data.entries.length} of {selectedCount} shown</span></div>
           {data.entries.length ? <div className="activity-table-wrap"><table className="activity-table">
-            <thead><tr><th scope="col">{conversationView ? 'Last activity' : 'Date'}</th><th scope="col">Workspace</th>
+            <thead><tr><th scope="col">{conversationView ? 'Last activity' : 'Date'}</th>{!admin && <th scope="col">Workspace</th>}
               {!conversationView && <th scope="col">Action</th>}
               <th scope="col">{conversationView ? 'Conversation' : 'Item'}</th>
               {!conversationView && <th scope="col">Recorded result</th>}
@@ -126,7 +127,7 @@ export function MyActivity({ initialWorkspace, onOpenConversation }: {
               <th scope="col">Open</th></tr></thead>
             <tbody>{data.entries.map((entry, index) => <tr key={`${entry.occurred_at}-${index}`}>
               <td>{new Date(entry.occurred_at).toLocaleString('en-GB')}</td>
-              <td>{entry.workspace_id ? data.workspaces.find(item => item.workspace_id === entry.workspace_id)?.name ?? entry.workspace_id : 'Administration'}</td>
+              {!admin && <td>{entry.workspace_id ? data.workspaces.find(item => item.workspace_id === entry.workspace_id)?.name ?? entry.workspace_id : 'Administration'}</td>}
               {!conversationView && <td>{label(entry.action)}</td>}
               <td>{entry.target}</td>
               {!conversationView && <>

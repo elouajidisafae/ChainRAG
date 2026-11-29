@@ -508,13 +508,17 @@ h1, h2, h3, p { margin: 0; }
   grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px;
   padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--sidebar);
 }
+.shell.admin-users-layout { grid-template-rows: auto auto auto minmax(0, 1fr); }
+.admin-layout .admin-user-tabs { background: light-dark(#f3f8f8, #090e15); }
+.topbar .admin-primary-action { align-self: center; margin: 0 0 0 auto; white-space: nowrap; }
+.activity-filters-admin { grid-template-columns: minmax(0, 320px); }
 .admin-layout .main { grid-column: 1 / -1; }
 .admin-layout .documents-content {
   width: min(100%, 1440px); margin-inline: auto; grid-template-columns: minmax(0, 1fr);
   padding: clamp(14px, 2.4vw, 32px);
 }
 .admin-layout .documents-content > .upload-card { width: 100%; min-width: 0; }
-.admin-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.admin-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .admin-filters label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
 .admin-filters input {
   width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 8px;

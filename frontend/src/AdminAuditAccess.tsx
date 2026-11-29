@@ -6,13 +6,12 @@ import type { RoleChange } from './RoleHistory';
 import { WorkspaceDialog } from './WorkspaceDialog';
 
 type Mandate = { user_id: string; status: 'ACTIVE' | 'REVOKED'; assigned_at: string };
-type Directory = { auditors: Mandate[]; accounts: string[]; history: RoleChange[]; workspaces: { workspace_id: string; name: string }[] };
+type Directory = { auditors: Mandate[]; accounts: string[]; history: RoleChange[] };
 
 export function AdminAuditAccess({ onBusy, onChanged }: { onBusy: (busy: boolean) => void; onChanged: () => void }) {
   const [directory, setDirectory] = useState<Directory>();
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all');
-  const [workspace, setWorkspace] = useState('');
   const [mode, setMode] = useState<'assign' | 'remove' | null>(null);
   const [account, setAccount] = useState('');
   const [newAccount, setNewAccount] = useState(false);
@@ -83,17 +82,14 @@ export function AdminAuditAccess({ onBusy, onChanged }: { onBusy: (busy: boolean
   }
 
   const term = query.trim().toLowerCase();
-  const matchingWorkspace = directory?.workspaces.some(item => (!workspace || workspace === item.workspace_id)
-    && item.name.toLowerCase().includes(term));
-  const workspaceAvailable = !workspace || directory?.workspaces.some(item => item.workspace_id === workspace);
   const rows = directory?.auditors.filter(item =>
-    workspaceAvailable && (status === 'all' || item.status === status) && (matchingWorkspace || item.user_id.toLowerCase().includes(term))) ?? [];
+    (status === 'all' || item.status === status) && item.user_id.toLowerCase().includes(term)) ?? [];
   const eligible = directory?.accounts.filter(user => !directory.auditors.some(item => item.user_id === user && item.status === 'ACTIVE')) ?? [];
   const visibleUsers = new Set(rows.map(row => row.user_id));
 
   return <main className="main">
     <header className="topbar"><div className="topbar-title"><ShieldCheck size={18} /><h1>Audit access</h1></div>
-      <button className="outline-button" disabled={!directory || pending} onClick={() => open('assign')}>Assign auditor</button>
+      <button className="upload-submit admin-primary-action" disabled={!directory || pending} onClick={() => open('assign')}>Assign auditor</button>
     </header>
     <div className="documents-content">
       {!mode && error && <p className="error" role="alert">{error}</p>}
@@ -102,10 +98,7 @@ export function AdminAuditAccess({ onBusy, onChanged }: { onBusy: (busy: boolean
       {directory && <>
         <section className="upload-card" aria-label="Audit access filters">
           <div className="admin-filters">
-            <label>Search<input placeholder="Account or workspace" value={query} onChange={event => setQuery(event.target.value)} /></label>
-            <label>Workspace<select className="workspace-select" value={workspace} onChange={event => setWorkspace(event.target.value)}>
-              <option value="">All workspaces</option>{directory.workspaces.map(item => <option key={item.workspace_id} value={item.workspace_id}>{item.name}</option>)}
-            </select></label>
+            <label>Search<input placeholder="Search by account" value={query} onChange={event => setQuery(event.target.value)} /></label>
             <label>Status<select className="workspace-select" value={status} onChange={event => setStatus(event.target.value)}>
               <option value="all">All statuses</option><option value="ACTIVE">Active</option><option value="REVOKED">Revoked</option>
             </select></label>
