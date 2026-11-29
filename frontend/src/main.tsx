@@ -5,6 +5,7 @@ import {
   ArrowUp, ArrowUpRight, BookOpen, CircleHelp, FileSearch, FileText, Layers3,
   Link2, LoaderCircle, MessageSquare, Moon, Plus, ShieldCheck, Sun, Users, X,
 } from 'lucide-react';
+import { AdminAuditAccess } from './AdminAuditAccess';
 import { AdminMaintenance } from './AdminMaintenance';
 import { AdminUsers } from './AdminUsers';
 import { AdminWorkspaces } from './AdminWorkspaces';
@@ -149,7 +150,7 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
   const [requestedView, setView] = useState<WorkspaceView | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadFormOpen, setUploadFormOpen] = useState(false);
-  const [adminPage, setAdminPage] = useState<'workspaces' | 'users' | 'maintenance'>('workspaces');
+  const [adminPage, setAdminPage] = useState<'workspaces' | 'users' | 'audit-access' | 'maintenance'>('workspaces');
   const documentWorkspaces = availableWorkspaces.filter((item) => ['Document Manager', 'Workspace Manager'].includes(item.role));
   const reviewWorkspaces = availableWorkspaces.filter((item) => item.role === 'Workspace Manager');
   const auditWorkspaces = availableWorkspaces.filter((item) => item.role === 'Auditor');
@@ -496,16 +497,17 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
           </>}
         </div>
       </header>
-      {showActivity || fullWorkspacePage ? null : showAdmin ? <aside className="sidebar admin-sidebar">
-        <nav className="admin-nav" aria-label="Administration pages">
+      {showAdmin && <nav className="admin-nav admin-tabs" aria-label="Administration pages">
           <button className="outline-button" disabled={uploading} aria-current={adminPage === 'workspaces' ? 'page' : undefined}
             onClick={() => setAdminPage('workspaces')}>Workspaces</button>
           <button className="outline-button" disabled={uploading} aria-current={adminPage === 'users' ? 'page' : undefined}
             onClick={() => setAdminPage('users')}>Users</button>
+          <button className="outline-button" disabled={uploading} aria-current={adminPage === 'audit-access' ? 'page' : undefined}
+            onClick={() => setAdminPage('audit-access')}>Audit access</button>
           <button className="outline-button" disabled={uploading} aria-current={adminPage === 'maintenance' ? 'page' : undefined}
             onClick={() => setAdminPage('maintenance')}>Maintenance</button>
-        </nav>
-      </aside> : <aside className="sidebar" aria-label="Page controls">
+        </nav>}
+      {showActivity || fullWorkspacePage || showAdmin ? null : <aside className="sidebar" aria-label="Page controls">
         {workspaceControl}
         {showChat && workspace && <button className="new-chat" disabled={pending || uploading} onClick={() => openChat(null)}><Plus size={18} /> New chat</button>}
         {showChat && workspaceChats.length > 0 && (
@@ -526,6 +528,7 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
 
       {showActivity ? <MyActivity onOpenConversation={resumeConversation} initialWorkspace={availableWorkspaces.some(item => item.workspace_id === workspaceSelection) ? workspaceSelection : ''} />
         : showAdmin ? (adminPage === 'maintenance' ? <AdminMaintenance /> : adminPage === 'users' ? <AdminUsers onBusy={setUploading} />
+        : adminPage === 'audit-access' ? <AdminAuditAccess onBusy={setUploading} onChanged={() => setWorkspacesRevision(value => value + 1)} />
         : <AdminWorkspaces onBusy={setUploading} onCreated={() => setWorkspacesRevision((value) => value + 1)} />) : !workspace || !view ? <main className="main">
         <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>{showChat ? 'Document chat' : showDocuments ? 'Documents' : showMembers ? 'Members' : showAudit ? 'Audit' : showReview ? 'Review' : 'Workspaces'}</h1></div>{fullWorkspacePage && workspaceControl}</header>
         <section className="workspace-empty" aria-live="polite">

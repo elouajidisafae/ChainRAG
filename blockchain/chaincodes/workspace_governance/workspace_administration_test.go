@@ -79,3 +79,59 @@ func TestAdminWorkspaceAssignments(t *testing.T) {
 		}
 	}
 }
+
+func TestGlobalAuditorIncludesFutureWorkspacesAndRevokesLegacyAudit(t *testing.T) {
+	cc := &SmartContract{}
+	stub := shimtest.NewMockStub("workspace_governance", nil)
+	ctx := &contractapi.TransactionContext{}
+	ctx.SetStub(stub)
+	ctx.SetClientIdentity(workspaceIdentity{role: "admin"})
+	run := func(id string, fn func() error) {
+		t.Helper()
+		stub.MockTransactionStart(id)
+		defer stub.MockTransactionEnd(id)
+		if err := fn(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	run("create", func() error { return cc.CreateWorkspace(ctx, "WS1", "One", "manager") })
+	run("legacy", func() error { return cc.AddMember(ctx, "WS1", "audit", "Auditor") })
+	run("grant", func() error { return cc.SetGlobalAuditor(ctx, "admin", "audit", "AUDIT_MANDATE", true) })
+	run("future", func() error { return cc.CreateWorkspace(ctx, "WS2", "Two", "manager") })
+	rows, err := cc.ListUserWorkspaces(ctx, "audit")
+	if err != nil || len(rows) != 2 || rows[1].Role != "Auditor" {
+		t.Fatalf("global audit workspaces: %v %v", rows, err)
+	}
+	member, err := cc.GetMember(ctx, "WS2", "audit")
+	if err != nil || member.Status != "ACTIVE" || member.Role != "Auditor" {
+		t.Fatalf("membership available to audit_registry: %v %v", member, err)
+	}
+	allowed, err := cc.CheckPermission(ctx, "WS2", "audit", "End User")
+	if err != nil || allowed {
+		t.Fatalf("auditor inherited chat access: %v %v", allowed, err)
+	}
+	if err := cc.SetGlobalAuditor(ctx, "admin", "manager", "AUDIT_MANDATE", true); err == nil {
+		t.Fatal("operational account accepted as global auditor")
+	}
+	if err := cc.AddMember(ctx, "WS2", "audit", "End User"); err == nil {
+		t.Fatal("global auditor assigned chat access")
+	}
+	run("remove", func() error { return cc.SetGlobalAuditor(ctx, "admin", "audit", "ACCESS_REVIEW", false) })
+	rows, err = cc.ListUserWorkspaces(ctx, "audit")
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("revocation left audit access: %v %v", rows, err)
+	}
+	member, err = cc.GetMember(ctx, "WS1", "audit")
+	if err != nil || member.Status != "REVOKED" {
+		t.Fatalf("revocation left legacy audit access: %v %v", member, err)
+	}
+	directory, err := cc.ListWorkspaceMembers(ctx, "WS1")
+	if err != nil || len(directory.Members) != 1 {
+		t.Fatalf("the obsolete workspace assignment should not appear: %v %v", directory, err)
+	}
+	events, err := cc.ListRoleHistory(ctx, globalAuditScope)
+	if err != nil || len(events) != 2 {
+		t.Fatalf("role history: %v %v", events, err)
+	}
+}

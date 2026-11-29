@@ -61,16 +61,24 @@ func (s *SmartContract) ListUserWorkspaces(ctx contractapi.TransactionContextInt
 	if err != nil {
 		return nil, err
 	}
+	global, err := s.globalAuditor(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
 	result := make([]WorkspaceAccess, 0)
 	for _, workspace := range workspaces {
 		if !workspace.IsActive {
+			continue
+		}
+		if global != nil && global.Status == "ACTIVE" {
+			result = append(result, WorkspaceAccess{WorkspaceID: workspace.WorkspaceID, Name: workspace.Name, Role: "Auditor"})
 			continue
 		}
 		member, err := s.readMember(ctx, workspace.WorkspaceID, userID)
 		if err != nil {
 			return nil, err
 		}
-		if member != nil && member.Status == "ACTIVE" {
+		if member != nil && member.Status == "ACTIVE" && (global == nil || member.Role != "Auditor") {
 			result = append(result, WorkspaceAccess{WorkspaceID: workspace.WorkspaceID, Name: workspace.Name, Role: member.Role})
 		}
 	}
@@ -85,6 +93,13 @@ func (s *SmartContract) CreateWorkspace(ctx contractapi.TransactionContextInterf
 }
 
 func (s *SmartContract) createWorkspace(ctx contractapi.TransactionContextInterface, workspaceID, name, ownerID, actor string) error {
+	auditor, auditErr := s.globalAuditor(ctx, ownerID)
+	if auditErr != nil {
+		return auditErr
+	}
+	if auditor != nil && auditor.Status == "ACTIVE" {
+		return fmt.Errorf("a global auditor cannot manage a workspace")
+	}
 	wsKey := fmt.Sprintf("WORKSPACE_%s", workspaceID)
 	existsBytes, err := ctx.GetStub().GetState(wsKey)
 	if err != nil {
@@ -163,9 +178,19 @@ func (s *SmartContract) ListWorkspaceMembers(ctx contractapi.TransactionContextI
 		if err := json.Unmarshal(item.Value, &member); err != nil {
 			return nil, err
 		}
-		if member.WorkspaceID == workspaceID && item.Key == prefix+"_"+member.UserID {
-			result.Members = append(result.Members, member)
+		if member.WorkspaceID != workspaceID || item.Key != prefix+"_"+member.UserID {
+			continue
 		}
+		if member.Role == "Auditor" {
+			mandate, err := s.globalAuditor(ctx, member.UserID)
+			if err != nil {
+				return nil, err
+			}
+			if mandate != nil {
+				continue
+			}
+		}
+		result.Members = append(result.Members, member)
 	}
 	return result, nil
 }
@@ -233,6 +258,13 @@ func (s *SmartContract) AddMember(ctx contractapi.TransactionContextInterface, w
 }
 
 func (s *SmartContract) addMember(ctx contractapi.TransactionContextInterface, workspaceID, userID, role, actor, reason string) error {
+	auditor, auditErr := s.globalAuditor(ctx, userID)
+	if auditErr != nil {
+		return auditErr
+	}
+	if auditor != nil && auditor.Status == "ACTIVE" {
+		return fmt.Errorf("a global auditor cannot hold an operational workspace role")
+	}
 	validRoles := map[string]bool{
 		"System Administrator": true,
 		"Workspace Manager":    true,
@@ -320,12 +352,26 @@ func (s *SmartContract) revokeMember(ctx contractapi.TransactionContextInterface
 }
 
 func (s *SmartContract) CheckPermission(ctx contractapi.TransactionContextInterface, workspaceID string, userID string, requiredRole string) (bool, error) {
+	global, err := s.effectiveGlobalAuditor(ctx, workspaceID, userID)
+	if err != nil {
+		return false, err
+	}
+	if global != nil {
+		return requiredRole == "Auditor", nil
+	}
 	member, err := s.readMember(ctx, workspaceID, userID)
 	if err != nil {
 		return false, err
 	}
 	if member == nil || member.Status != "ACTIVE" {
 		return false, nil
+	}
+
+	if member.Role == "Auditor" {
+		mandate, err := s.globalAuditor(ctx, userID)
+		if err != nil || mandate != nil {
+			return false, err
+		}
 	}
 
 	// System Administrator et Workspace Manager ont les droits d'administration sur le workspace
@@ -354,12 +400,28 @@ func (s *SmartContract) GetWorkspace(ctx contractapi.TransactionContextInterface
 }
 
 func (s *SmartContract) GetMember(ctx contractapi.TransactionContextInterface, workspaceID string, userID string) (*MemberRole, error) {
+	global, err := s.effectiveGlobalAuditor(ctx, workspaceID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if global != nil {
+		return global, nil
+	}
 	member, err := s.readMember(ctx, workspaceID, userID)
 	if err != nil {
 		return nil, err
 	}
 	if member == nil {
 		return nil, fmt.Errorf("membre %s introuvable dans le workspace %s", userID, workspaceID)
+	}
+	if member.Role == "Auditor" {
+		mandate, err := s.globalAuditor(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		if mandate != nil {
+			member.Status = "REVOKED"
+		}
 	}
 	return member, nil
 }

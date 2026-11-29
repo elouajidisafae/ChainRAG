@@ -243,3 +243,11 @@ def fabric_get_case_event_anchor(event_id: str):
 
 def fabric_list_case_event_anchors(workspace_id: str, case_id: str):
     return _query("audit_registry", "ListCaseEventAnchors", [workspace_id, case_id])
+
+
+def fabric_list_global_auditors():
+    return _query("workspace_governance", "ListGlobalAuditors", [])
+
+
+def fabric_set_global_auditor(actor_id: str, user_id: str, reason: str, active: bool):
+    return _invoke("workspace_governance", "SetGlobalAuditor", [actor_id, user_id, reason, str(active).lower()])

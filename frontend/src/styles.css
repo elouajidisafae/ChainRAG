@@ -503,3 +503,22 @@ h1, h2, h3, p { margin: 0; }
 .case-timeline .table-status { justify-self: start; }
 .case-event-reference { display: grid; gap: 6px; min-width: 0; }
 @media (max-width: 520px) { .governance-facts { grid-template-columns: minmax(0, 1fr); } }
+.shell.admin-layout { grid-template-rows: auto auto minmax(0, 1fr); }
+.admin-layout .admin-tabs {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px;
+  padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--sidebar);
+}
+.admin-layout .main { grid-column: 1 / -1; }
+.admin-layout .documents-content {
+  width: min(100%, 1440px); margin-inline: auto; grid-template-columns: minmax(0, 1fr);
+  padding: clamp(14px, 2.4vw, 32px);
+}
+.admin-layout .documents-content > .upload-card { width: 100%; min-width: 0; }
+.admin-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.admin-filters label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
+.admin-filters input {
+  width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px; color: inherit; background: var(--surface);
+}
+.admin-filters .workspace-select { max-width: none; }
+@media (max-width: 630px) { .admin-filters { grid-template-columns: minmax(0, 1fr); } }

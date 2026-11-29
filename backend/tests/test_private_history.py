@@ -63,6 +63,13 @@ def test_private_history_on_postgresql(monkeypatch):
 
     def gateway(request):
         nonlocal doc_version
+        if request.url.path == "/fabric/admin/audit-access":
+            if request.method == "PUT":
+                assert json.loads(request.content) == {
+                    "actor_id": admin, "user_id": auditor, "reason": "AUDIT_MANDATE", "active": True,
+                }
+                return httpx.Response(200, json={"status": "OK"})
+            return httpx.Response(200, json={"auditors": [], "history": []})
         if request.url.path == "/fabric/admin/workspaces":
             return httpx.Response(200, json=workspaces)
         if request.url.path == "/fabric/workspaces" and request.method == "POST":
@@ -184,6 +191,11 @@ def test_private_history_on_postgresql(monkeypatch):
         assert administrator.get("/admin/maintenance").json()[0]["status"] == "operational"
         assert administrator.get("/admin/workspaces").json()["workspaces"] == []
         assert administrator.post("/admin/workspaces", json={"name": "Unknown", "owner_id": "missing"}).status_code == 422
+        assert first.get("/admin/audit-access").status_code == 403
+        assert admin not in administrator.get("/admin/audit-access").json()["accounts"]
+        assert administrator.put("/admin/audit-access", json={
+            "user_id": auditor, "active": True, "reason": "AUDIT_MANDATE",
+        }).json() == {"status": "ACTIVE"}
         created_ws = administrator.post("/admin/workspaces", json={"name": "Finance", "owner_id": bob})
         assert created_ws.status_code == 201 and created_ws.json()["owner_id"] == bob
         assert created_ws.json()["workspace_id"].startswith("WS_")

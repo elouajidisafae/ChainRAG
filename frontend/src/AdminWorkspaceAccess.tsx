@@ -17,7 +17,7 @@ export function AdminWorkspaceAccess({ workspace, name, onClose, onChanged, onBu
   const [access, setAccess] = useState<Access>();
   const [account, setAccount] = useState('');
   const [reason, setReason] = useState('');
-  const [role, setRole] = useState<Role>('Auditor');
+  const role = 'Workspace Manager';
   const [pending, setPending] = useState(false);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
@@ -83,19 +83,15 @@ export function AdminWorkspaceAccess({ workspace, name, onClose, onChanged, onBu
           <option value="">Select an account</option>
           {access.available_accounts.map(user => <option key={user}>{user}</option>)}
         </select></label>
-        <label>Role<select value={role} disabled={pending} className="workspace-select" onChange={event => setRole(event.target.value as Role)}>
-          <option>Auditor</option><option>Workspace Manager</option>
-        </select></label>
-        <p className="source-meta">{role === 'Auditor' ? 'Can verify audit evidence for this workspace.'
-          : 'Manages members and document reviews. Replacing the current manager removes their workspace access.'}</p>
+        <p className="source-meta">The new Workspace Manager takes over this workspace. The previous manager loses access.</p>
         <label>Reason<select required className="workspace-select" value={reason} disabled={pending} onChange={event => setReason(event.target.value)}>
           <option value="">Select a reason</option>
           {Object.entries(roleReasons).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
         </select></label>
         {account && <p className="source-meta"><strong>{account} → {role} → {name}</strong></p>}
-        <button className="upload-submit" disabled={!account || !reason || pending}>{role === 'Auditor' ? 'Grant audit access' : 'Replace manager'}</button>
+        <button className="upload-submit" disabled={!account || !reason || pending}>Replace manager</button>
       </form>
-      <h3 className="audit-access-heading">Audit access</h3>
+      <h3 className="audit-access-heading">Workspace-specific audit access</h3>
       {access.auditors.length === 0 ? <p className="source-meta">No audit assignments.</p>
         : <div className="activity-table-wrap"><table className="activity-table workspace-table">
           <thead><tr><th scope="col">Account</th><th scope="col">Assigned</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>

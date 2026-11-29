@@ -395,3 +395,33 @@ def list_case_event_anchors(workspace_id: str, case_id: UUID):
         return fabric_client.fabric_list_case_event_anchors(workspace_id, str(case_id))
     except Exception as exc:
         raise HTTPException(502, "Fabric case anchor lookup failed.") from exc
+
+
+class GlobalAuditorPayload(BaseModel):
+    actor_id: str
+    user_id: str
+    reason: str
+    active: bool
+
+
+@app.get("/fabric/admin/audit-access")
+def list_global_auditors():
+    try:
+        return {
+            "auditors": fabric_client.fabric_list_global_auditors(),
+            "history": fabric_client.fabric_list_role_history("__GLOBAL_AUDIT__"),
+        }
+    except Exception as exc:
+        raise HTTPException(502, "Could not load global audit access from Fabric.") from exc
+
+
+@app.put("/fabric/admin/audit-access")
+def set_global_auditor(req: GlobalAuditorPayload):
+    try:
+        return fabric_client.fabric_set_global_auditor(req.actor_id, req.user_id, req.reason, req.active)
+    except RuntimeError as exc:
+        if "dedicated audit account" in str(exc):
+            raise HTTPException(409, "Choose a dedicated audit account.") from exc
+        raise HTTPException(502, "Fabric did not confirm the global audit assignment.") from exc
+    except Exception as exc:
+        raise HTTPException(502, "Fabric did not confirm the global audit assignment.") from exc

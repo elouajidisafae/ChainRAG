@@ -148,6 +148,10 @@ class MembershipChangeRequest(MemberAccountRequest):
     reason: Literal["ONBOARDING", "RESPONSIBILITY_CHANGE", "ACCESS_REVIEW", "OFFBOARDING", "AUDIT_MANDATE"]
 
 
+class GlobalAuditorRequest(MembershipChangeRequest):
+    active: bool
+
+
 class AssignWorkspaceRoleRequest(MembershipChangeRequest):
     role: Literal["Document Manager", "End User"]
 
@@ -426,6 +430,38 @@ def create_app() -> FastAPI:
             raise HTTPException(404, "This account cannot be changed here.")
         record_activity(actor, None, "account_status", user_id, "active" if request.is_active else "disabled")
         return account
+
+    @app.get("/admin/audit-access", dependencies=[Depends(require_system_admin)])
+    def global_audit_access():
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=35) as gateway:
+                directory = gateway.get("/fabric/admin/audit-access").raise_for_status().json()
+                workspaces = gateway.get("/fabric/admin/workspaces").raise_for_status().json()
+            accounts = [row["user_id"] for row in history.list_accounts()
+                        if row["is_active"] and not row["is_system_admin"]]
+            return {**directory, "accounts": accounts, "workspaces": [
+                {"workspace_id": item["workspace_id"], "name": item["name"]}
+                for item in workspaces if item["is_active"]
+            ]}
+        except (httpx.HTTPError, TypeError, KeyError, ValueError) as exc:
+            raise HTTPException(502, "Could not read global audit access from Fabric.") from exc
+
+    @app.put("/admin/audit-access", dependencies=[Depends(require_system_admin)])
+    def set_global_auditor(request: GlobalAuditorRequest, actor: str = Depends(require_user)):
+        if request.active and (request.user_id not in history.account_ids() or history.is_system_admin(request.user_id)):
+            raise HTTPException(422, "Select an active account dedicated to auditing.")
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=60) as gateway:
+                response = gateway.put("/fabric/admin/audit-access", json={**request.model_dump(), "actor_id": actor})
+                if response.status_code == 409:
+                    raise HTTPException(409, "Choose a dedicated audit account without an active operational role.")
+                receipt = response.raise_for_status().json()
+                if receipt.get("status") != "OK":
+                    raise HTTPException(502, "Fabric did not confirm global audit access.")
+        except (httpx.HTTPError, ValueError, AttributeError) as exc:
+            raise HTTPException(502, "Could not update global audit access in Fabric.") from exc
+        record_activity(actor, None, "workspace_access_changed", request.user_id, "Auditor" if request.active else "revoked")
+        return {"status": "ACTIVE" if request.active else "REVOKED"}
 
     @app.get("/admin/workspaces", response_model=AdminWorkspaceList, dependencies=[Depends(require_system_admin)])
     def admin_workspaces():

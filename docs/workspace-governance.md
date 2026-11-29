@@ -47,3 +47,9 @@ In **Members** or **Manage access**, select a role-change reason. **Role history
 6. If Fabric is temporarily unavailable, **Retry Fabric anchor** uses the original recorded events. The case remains pending until Fabric confirms its closure. The auditor can enter the reported Query ID in **Audit → Verify correction case** to compare the event log with Fabric.
 
 The case events are stored in PostgreSQL. Fabric stores the hash of each event and the case and event identifiers. The audit verification screen exposes event types, verification results and transaction IDs. The question, answer and internal case notes stay off-chain.
+
+## Global audit access
+
+Upgrade `workspace_governance` to its next committed sequence, then restart the gateway and backend. In **Administration → Audit access**, choose **Assign auditor**. Use a dedicated existing account or create one in the dialog. A global mandate applies to all active workspaces, including future workspaces. The audit interface and Fabric anchoring use the same effective access.
+
+Existing workspace-specific auditors retain their original scope until assigned a global mandate. When a global mandate is granted, it takes precedence over earlier audit assignments. Revoking that mandate removes audit access, including those earlier assignments. The decision, actor and transaction are visible under **Audit access history → Transaction details**.

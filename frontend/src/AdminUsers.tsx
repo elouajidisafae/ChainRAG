@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import { WorkspaceDialog } from './WorkspaceDialog';
 import { LoaderCircle, UserPlus, Users } from 'lucide-react';
 
 type Account = { user_id: string; is_active: boolean; is_system_admin: boolean };
@@ -13,6 +14,8 @@ function userError(status: number) {
 }
 
 export function AdminUsers({ onBusy }: { onBusy: (busy: boolean) => void }) {
+  const [creating, setCreating] = useState(false);
+  const [auditors, setAuditors] = useState<string[]>([]);
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [userId, setUserId] = useState('');
   const [password, setPassword] = useState('');
@@ -35,6 +38,12 @@ export function AdminUsers({ onBusy }: { onBusy: (busy: boolean) => void }) {
       .catch((failure: Error) => {
         if (!controller.signal.aborted) setError(failure.message);
       });
+    fetch('/api/admin/audit-access', { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(result => {
+        if (result && !controller.signal.aborted) setAuditors(result.auditors
+          .filter((item: { status: string }) => item.status === 'ACTIVE').map((item: { user_id: string }) => item.user_id));
+      }).catch(() => {});
     return () => controller.abort();
   }, []);
 
@@ -54,6 +63,7 @@ export function AdminUsers({ onBusy }: { onBusy: (busy: boolean) => void }) {
       ].sort((a, b) => a.user_id.localeCompare(b.user_id)));
       if (method === 'POST') {
         setUserId('');
+        setCreating(false);
         setNotice(`Account ${account.user_id} created.`);
       } else {
         setNotice(`Account ${account.user_id} ${account.is_active ? 'enabled' : 'disabled'}.`);
@@ -75,14 +85,18 @@ export function AdminUsers({ onBusy }: { onBusy: (busy: boolean) => void }) {
   }
 
   return <main className="main">
-    <header className="topbar"><div className="topbar-title"><Users size={18} /><h1>User administration</h1></div></header>
+    <header className="topbar"><div className="topbar-title"><Users size={18} /><h1>User administration</h1></div>
+      <button className="outline-button" disabled={!accounts || requestPending} onClick={() => { setError(''); setCreating(true); }}>Create account</button>
+    </header>
     <div className="documents-content">
-      {error && <p className="error" role="alert">{error}</p>}
+      {!creating && error && <p className="error" role="alert">{error}</p>}
       {notice && <p className="decision-notice" role="status">{notice}</p>}
       {!accounts && !error && <p className="waiting" role="status"><LoaderCircle size={16} /> Loading accounts…</p>}
       {accounts && <>
-        <section className="upload-card" aria-labelledby="create-user">
-          <h2 id="create-user">Create an account</h2>
+        {creating && <WorkspaceDialog label="Create an account" busy={requestPending} onClose={() => { setCreating(false); setPassword(''); }}>
+          <div className="version-heading"><h2>Create an account</h2>
+            <button className="outline-button" disabled={requestPending} onClick={() => { setCreating(false); setPassword(''); }}>Close</button></div>
+          {error && <p className="error" role="alert">{error}</p>}
           <form className="upload-form review-form" onSubmit={create}>
             <label>Account ID<input required value={userId} disabled={requestPending}
               pattern={"[a-zA-Z0-9][a-zA-Z0-9_.@\\-]*"} maxLength={128}
@@ -95,14 +109,17 @@ export function AdminUsers({ onBusy }: { onBusy: (busy: boolean) => void }) {
               <UserPlus size={17} /> Create account
             </button>
           </form>
-        </section>
+        </WorkspaceDialog>}
         <section className="upload-card document-list" aria-labelledby="account-list">
           <h2 id="account-list">Users</h2>
-          <ul className="document-rows">
-            {accounts.map((account) => <li className="document-row" key={account.user_id}>
-              <div><strong>{account.user_id}</strong>
-                <p className="source-meta">{account.is_system_admin ? 'System Administrator' : 'User'}</p></div>
-              <span className="document-status">{account.is_active ? 'Active' : 'Disabled'}</span>
+          <div className="activity-table-wrap"><table className="activity-table workspace-table">
+            <thead><tr><th scope="col">Account</th><th scope="col">Global role</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+            <tbody>
+            {accounts.map(account => <tr key={account.user_id}>
+              <th scope="row">{account.user_id}</th>
+              <td>{account.is_system_admin ? 'System Administrator' : auditors.includes(account.user_id) ? 'Auditor' : 'Standard account'}</td>
+              <td><span className={`table-status table-status-${account.is_active ? 'approved' : 'revoked'}`}>{account.is_active ? 'Active' : 'Disabled'}</span></td>
+              <td>
               {!account.is_system_admin && (confirmation === account.user_id ? <div className="review-actions">
                 <button className="outline-button revoke-action" disabled={requestPending}
                   onClick={() => void save(`/api/admin/users/${encodeURIComponent(account.user_id)}`, 'PATCH', { is_active: false })}>Confirm disable</button>
@@ -114,8 +131,9 @@ export function AdminUsers({ onBusy }: { onBusy: (busy: boolean) => void }) {
                   : void save(`/api/admin/users/${encodeURIComponent(account.user_id)}`, 'PATCH', { is_active: true })}>
                 {account.is_active ? 'Disable' : 'Enable'}
               </button>)}
-            </li>)}
-          </ul>
+              </td>
+            </tr>)}
+          </tbody></table></div>
         </section>
       </>}
     </div>

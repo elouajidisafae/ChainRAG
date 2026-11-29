@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import { WorkspaceDialog } from './WorkspaceDialog';
 import { AdminWorkspaceAccess } from './AdminWorkspaceAccess';
 import { Layers3, LoaderCircle, Plus } from 'lucide-react';
 
@@ -23,6 +24,7 @@ export function AdminWorkspaces({ onBusy, onCreated }: {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [pending, setPending] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [access, setAccess] = useState<WorkspaceRecord>();
   const [alerts, setAlerts] = useState<{ workspace_id: string; affected_versions: number; oldest_unresolved: string }[]>();
 
@@ -71,6 +73,7 @@ export function AdminWorkspaces({ onBusy, onCreated }: {
       setNotice(`${workspace.name} was created. ${workspace.owner_id} is its Workspace Manager.`);
       setName('');
       setOwner('');
+      setCreating(false);
       onCreated();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not create the workspace.');
@@ -81,9 +84,11 @@ export function AdminWorkspaces({ onBusy, onCreated }: {
   }
 
   return <main className="main">
-    <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>Workspace administration</h1></div></header>
+    <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>Workspace administration</h1></div>
+      <button className="outline-button" disabled={!directory || pending} onClick={() => { setError(''); setCreating(true); }}>Create workspace</button>
+    </header>
     <div className="documents-content">
-      {error && <p className="error" role="alert">{error}</p>}
+      {!creating && error && <p className="error" role="alert">{error}</p>}
       {notice && <p className="decision-notice" role="status">{notice}</p>}
       {!directory && !error && <p className="waiting" role="status"><LoaderCircle size={16} /> Loading workspaces…</p>}
       {directory && <>
@@ -100,8 +105,10 @@ export function AdminWorkspaces({ onBusy, onCreated }: {
             <span className="table-status table-status-pending">Pending since {new Date(item.oldest_unresolved).toLocaleDateString('en-GB')}</span>
           </li>)}</ul>
         </section>}
-        <section className="upload-card" aria-labelledby="create-workspace">
-          <h2 id="create-workspace">Create a workspace</h2>
+        {creating && <WorkspaceDialog label="Create a workspace" busy={pending} onClose={() => setCreating(false)}>
+          <div className="version-heading"><h2>Create a workspace</h2>
+            <button className="outline-button" disabled={pending} onClick={() => setCreating(false)}>Close</button></div>
+          {error && <p className="error" role="alert">{error}</p>}
           <form className="upload-form review-form" onSubmit={create}>
             <label>Workspace name<input required maxLength={120} value={name} disabled={pending}
               onChange={(event) => setName(event.target.value)} /></label>
@@ -114,18 +121,21 @@ export function AdminWorkspaces({ onBusy, onCreated }: {
               <Plus size={17} /> {pending ? 'Creating…' : 'Create workspace'}
             </button>
           </form>
-        </section>
+        </WorkspaceDialog>}
         <section className="upload-card document-list" aria-labelledby="workspace-directory">
           <h2 id="workspace-directory">Workspaces</h2>
           {directory.workspaces.length === 0 ? <p className="list-empty">No workspaces have been created.</p>
-            : <ul className="document-rows">
-              {directory.workspaces.map((workspace) => <li className="document-row" key={workspace.workspace_id}>
-                <div><strong>{workspace.name}</strong><p className="source-meta">{workspace.workspace_id}</p></div>
-                <span>Manager: {workspace.owner_id}</span>
-                <span className="document-status">{workspace.is_active ? 'Active' : 'Inactive'}</span>
-                {workspace.is_active && <button className="outline-button" onClick={() => setAccess(workspace)}>Manage access</button>}
-              </li>)}
-            </ul>}
+            : <div className="activity-table-wrap"><table className="activity-table workspace-table">
+              <thead><tr><th scope="col">Workspace</th><th scope="col">Manager</th>
+                <th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+              <tbody>{directory.workspaces.map(workspace => <tr key={workspace.workspace_id}>
+                <th scope="row"><strong>{workspace.name}</strong><p className="source-meta"><code>{workspace.workspace_id}</code></p></th>
+                <td>{workspace.owner_id}</td>
+                <td><span className={`table-status table-status-${workspace.is_active ? 'approved' : 'revoked'}`}>
+                  {workspace.is_active ? 'Active' : 'Inactive'}</span></td>
+                <td>{workspace.is_active && <button className="outline-button" onClick={() => setAccess(workspace)}>Manage access</button>}</td>
+              </tr>)}</tbody>
+            </table></div>}
         </section>
       </>}
       {access && <AdminWorkspaceAccess workspace={access.workspace_id} name={access.name} onBusy={onBusy}

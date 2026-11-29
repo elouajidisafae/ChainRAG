@@ -9,10 +9,32 @@ export const roleReasons = {
   AUDIT_MANDATE: 'Audit mandate',
 };
 
-type RoleChange = {
+export type RoleChange = {
   user_id: string; actor_id: string; previous_role: string; new_role: string;
   reason: string; tx_id: string; recorded_at: string; signer_sha256: string;
 };
+
+const date = (row: RoleChange) => new Date(row.recorded_at).toLocaleString('en-GB');
+const reason = (row: RoleChange) => roleReasons[row.reason as keyof typeof roleReasons] ?? 'Legacy operation';
+
+export function RoleTransactionDialog({ selected, onClose }: { selected: RoleChange; onClose: () => void }) {
+  return <WorkspaceDialog label="Role change transaction" busy={false} onClose={onClose}>
+      <header className="version-heading"><div><h3>Role change transaction</h3><p className="source-meta">{selected.user_id}</p></div>
+        <button className="outline-button" onClick={onClose}>Close</button></header>
+      <dl className="governance-facts">
+        <div><dt>Date</dt><dd>{date(selected)}</dd></div>
+        <div><dt>Application actor</dt><dd>{selected.actor_id || 'Unavailable'}</dd></div>
+        <div><dt>Previous role</dt><dd>{selected.previous_role || 'None'}</dd></div>
+        <div><dt>New role</dt><dd><span className={`table-status table-status-${selected.new_role ? 'approved' : 'revoked'}`}>
+          {selected.new_role || 'Removed'}</span></dd></div>
+        <div><dt>Reason</dt><dd>{reason(selected)}</dd></div>
+      </dl>
+      <dl className="governance-proofs">
+        <div><dt>Transaction ID</dt><dd><code>{selected.tx_id}</code></dd></div>
+        <div><dt>Signer fingerprint</dt><dd><code>{selected.signer_sha256}</code></dd></div>
+      </dl>
+    </WorkspaceDialog>;
+}
 
 export function RoleHistory({ workspace, revision }: { workspace: string; revision: number }) {
   const [rows, setRows] = useState<RoleChange[]>();
@@ -30,9 +52,6 @@ export function RoleHistory({ workspace, revision }: { workspace: string; revisi
       }).catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
   }, [workspace, revision]);
-
-  const date = (row: RoleChange) => new Date(row.recorded_at).toLocaleString('en-GB');
-  const reason = (row: RoleChange) => roleReasons[row.reason as keyof typeof roleReasons] ?? 'Legacy operation';
 
   return <section aria-label="Role history" className="role-history">
     <h3>Role history</h3>
@@ -52,21 +71,6 @@ export function RoleHistory({ workspace, revision }: { workspace: string; revisi
           <td><button className="outline-button" onClick={() => setSelected(row)}>Transaction details</button></td>
         </tr>)}</tbody>
       </table></div>}
-    {selected && <WorkspaceDialog label="Role change transaction" busy={false} onClose={() => setSelected(undefined)}>
-      <header className="version-heading"><div><h3>Role change transaction</h3><p className="source-meta">{selected.user_id}</p></div>
-        <button className="outline-button" onClick={() => setSelected(undefined)}>Close</button></header>
-      <dl className="governance-facts">
-        <div><dt>Date</dt><dd>{date(selected)}</dd></div>
-        <div><dt>Application actor</dt><dd>{selected.actor_id || 'Unavailable'}</dd></div>
-        <div><dt>Previous role</dt><dd>{selected.previous_role || 'None'}</dd></div>
-        <div><dt>New role</dt><dd><span className={`table-status table-status-${selected.new_role ? 'approved' : 'revoked'}`}>
-          {selected.new_role || 'Removed'}</span></dd></div>
-        <div><dt>Reason</dt><dd>{reason(selected)}</dd></div>
-      </dl>
-      <dl className="governance-proofs">
-        <div><dt>Transaction ID</dt><dd><code>{selected.tx_id}</code></dd></div>
-        <div><dt>Signer fingerprint</dt><dd><code>{selected.signer_sha256}</code></dd></div>
-      </dl>
-    </WorkspaceDialog>}
+    {selected && <RoleTransactionDialog selected={selected} onClose={() => setSelected(undefined)} />}
   </section>;
 }

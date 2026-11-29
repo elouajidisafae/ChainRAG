@@ -62,12 +62,14 @@ export function AdminMaintenance() {
         </div>
         {error && <p className="error" role="alert">{error}</p>}
         {loading && <p className="waiting" role="status"><LoaderCircle size={16} /> Checking services…</p>}
-        {checks.length > 0 && <ul className="document-rows">
-          {checks.map((check) => <li className="maintenance-row" key={check.service}>
-            <div><strong>{check.service}</strong><p className="source-meta">{check.detail}</p></div>
-            <span className={`service-status service-${check.status}`}>{labels[check.status]}</span>
-          </li>)}
-        </ul>}
+        {checks.length > 0 && <div className="activity-table-wrap"><table className="activity-table workspace-table">
+          <thead><tr><th scope="col">Service</th><th scope="col">Status</th><th scope="col">Details</th></tr></thead>
+          <tbody>{checks.map(check => <tr key={check.service}>
+            <th scope="row">{check.service}</th>
+            <td><span className={`service-status service-${check.status}`}>{labels[check.status]}</span></td>
+            <td>{check.detail}</td>
+          </tr>)}</tbody>
+        </table></div>}
       </section>
     </div>
   </main>;
