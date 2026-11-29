@@ -5,7 +5,6 @@ import { LoaderCircle, UserPlus, Users } from 'lucide-react';
 
 export function AdminUsers({ onBusy }: { onBusy: (busy: boolean) => void }) {
   const [creating, setCreating] = useState(false);
-  const [auditors, setAuditors] = useState<string[]>([]);
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -14,24 +13,31 @@ export function AdminUsers({ onBusy }: { onBusy: (busy: boolean) => void }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch('/api/admin/users', { signal: controller.signal })
-      .then((response) => {
-        if (!response.ok) throw new Error(userError(response.status));
-        return response.json();
-      })
-      .then((result: Account[]) => {
-        if (!Array.isArray(result)) throw new Error('The account list is invalid.');
-        if (!controller.signal.aborted) setAccounts(result);
-      })
-      .catch((failure: Error) => {
-        if (!controller.signal.aborted) setError(failure.message);
-      });
-    fetch('/api/admin/audit-access', { signal: controller.signal })
-      .then(response => response.ok ? response.json() : null)
-      .then(result => {
-        if (result && !controller.signal.aborted) setAuditors(result.auditors
-          .filter((item: { status: string }) => item.status === 'ACTIVE').map((item: { user_id: string }) => item.user_id));
-      }).catch(() => {});
+    const options = { signal: controller.signal };
+    Promise.all([
+      fetch('/api/admin/users', options),
+      fetch('/api/admin/workspaces', options),
+      fetch('/api/admin/audit-access', options),
+    ]).then(async ([users, workspaces, audit]) => {
+      if (!users.ok) throw new Error(userError(users.status));
+      if (!workspaces.ok || !audit.ok) throw new Error('Could not load account roles. Try reloading the page.');
+      const [accounts, workspaceDirectory, auditDirectory] = await Promise.all([
+        users.json(), workspaces.json(), audit.json(),
+      ]);
+      if (!Array.isArray(accounts) || !Array.isArray(workspaceDirectory.workspaces) || !Array.isArray(auditDirectory.auditors)) {
+        throw new Error('The account directory is invalid.');
+      }
+      const dedicatedAccounts = new Set<string>([
+        ...workspaceDirectory.workspaces.map((workspace: { owner_id: string }) => workspace.owner_id),
+        ...auditDirectory.auditors.map((auditor: { user_id: string }) => auditor.user_id),
+      ]);
+      if (!controller.signal.aborted) {
+        setAccounts(accounts.filter((account: Account) =>
+          !account.is_workspace_manager && !dedicatedAccounts.has(account.user_id)));
+      }
+    }).catch((failure: Error) => {
+      if (!controller.signal.aborted) setError(failure.message);
+    });
     return () => controller.abort();
   }, []);
 
@@ -83,9 +89,10 @@ export function AdminUsers({ onBusy }: { onBusy: (busy: boolean) => void }) {
           <div className="activity-table-wrap"><table className="activity-table workspace-table">
             <thead><tr><th scope="col">Account</th><th scope="col">Account role</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
             <tbody>
+            {accounts.length === 0 && <tr><td colSpan={4}>No accounts to display.</td></tr>}
             {accounts.map(account => <tr key={account.user_id}>
               <th scope="row">{account.user_id}</th>
-              <td>{account.is_system_admin ? 'System Administrator' : auditors.includes(account.user_id) ? 'Auditor' : account.is_workspace_manager ? 'Workspace Manager' : 'Standard account'}</td>
+              <td>{account.is_system_admin ? 'System Administrator' : 'Standard account'}</td>
               <td><span className={`table-status table-status-${account.is_active ? 'approved' : 'revoked'}`}>{account.is_active ? 'Active' : 'Disabled'}</span></td>
               <td>
               {!account.is_system_admin && (confirmation === account.user_id ? <div className="review-actions">
