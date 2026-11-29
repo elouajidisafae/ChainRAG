@@ -526,5 +526,3 @@ h1, h2, h3, p { margin: 0; }
 }
 .admin-filters .workspace-select { max-width: none; }
 @media (max-width: 630px) { .admin-filters { grid-template-columns: minmax(0, 1fr); } }
-
-.admin-account-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }

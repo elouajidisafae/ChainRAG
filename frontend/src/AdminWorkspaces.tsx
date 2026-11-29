@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import { CreateAccountDialog } from './CreateAccountDialog';
 import { WorkspaceDialog } from './WorkspaceDialog';
 import { AdminWorkspaceAccess } from './AdminWorkspaceAccess';
-import { Layers3, LoaderCircle, Plus } from 'lucide-react';
+import { Layers3, LoaderCircle, Plus, UserPlus } from 'lucide-react';
 
 type WorkspaceRecord = { workspace_id: string; name: string; owner_id: string; is_active: boolean };
 type WorkspaceDirectory = { workspaces: WorkspaceRecord[]; accounts: string[] };
@@ -27,6 +28,7 @@ export function AdminWorkspaces({ onBusy, onCreated, managersOnly }: {
   const [pending, setPending] = useState(false);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('all');
+  const [creatingManager, setCreatingManager] = useState(false);
   const [creating, setCreating] = useState(false);
   const [access, setAccess] = useState<WorkspaceRecord>();
   const [alerts, setAlerts] = useState<{ workspace_id: string; affected_versions: number; oldest_unresolved: string }[]>();
@@ -95,18 +97,25 @@ export function AdminWorkspaces({ onBusy, onCreated, managersOnly }: {
 
   return <main className="main">
     <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>{managersOnly ? "Manager access" : "Workspace administration"}</h1></div>
+      {managersOnly && <button className="upload-submit admin-primary-action"
+        onClick={() => { setNotice(''); setCreatingManager(true); }}><UserPlus size={16} /> Create manager account</button>}
       {!managersOnly && <button className="upload-submit admin-primary-action" disabled={!directory || pending}
         onClick={() => { setError(''); setCreating(true); }}><Plus size={16} /> Create workspace</button>}
     </header>
     <div className="documents-content">
       {!creating && error && <p className="error" role="alert">{error}</p>}
+      {creatingManager && <CreateAccountDialog manager onBusy={onBusy} onClose={() => setCreatingManager(false)}
+        onCreated={account => {
+          setCreatingManager(false);
+          setNotice(`Manager account ${account.user_id} created. Choose a workspace to assign it.`);
+        }} />}
       {notice && <p className="decision-notice" role="status">{notice}</p>}
       {!directory && !error && <p className="waiting" role="status"><LoaderCircle size={16} /> Loading workspaces…</p>}
       {directory && <>
         {!managersOnly && <dl className="upload-card workspace-metrics" aria-label="Workspace statistics">
           <div><dt>Total workspaces</dt><dd>{directory.workspaces.length}</dd></div>
           <div><dt>Active workspaces</dt><dd>{directory.workspaces.filter(item => item.is_active).length}</dd></div>
-          <div><dt>Active accounts</dt><dd>{directory.accounts.length}</dd></div>
+          <div><dt>Eligible managers</dt><dd>{directory.accounts.length}</dd></div>
         </dl>}
         {alerts && alerts.length > 0 && <section className="upload-card" aria-labelledby="escalated-alerts">
           <h2 id="escalated-alerts">Escalated report alerts</h2>
@@ -128,7 +137,7 @@ export function AdminWorkspaces({ onBusy, onCreated, managersOnly }: {
               <option value="">Select a manager account</option>
               {directory.accounts.map((account) => <option key={account} value={account}>{account}</option>)}
             </select></label>
-            {directory.accounts.length === 0 && <p>Go to Users → Accounts to create a manager account.</p>}
+            {directory.accounts.length === 0 && <p>Go to Users → Manager access to create a manager account.</p>}
             <button className="upload-submit" disabled={pending || !owner || !name.trim()}>
               <Plus size={17} /> {pending ? 'Creating…' : 'Create workspace'}
             </button>
