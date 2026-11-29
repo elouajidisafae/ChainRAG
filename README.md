@@ -1,34 +1,59 @@
 # ChainRAG
 
-ChainRAG associe un RAG documentaire à Hyperledger Fabric et IPFS. Fabric décide quels documents et quelles versions peuvent alimenter une réponse. IPFS conserve les fichiers et le RAG vérifie les preuves Merkle des chunks retrouvés dans Qdrant.
+ChainRAG associe un assistant documentaire à Hyperledger Fabric. Les workspaces déterminent qui peut déposer, valider, consulter ou auditer les sources. Les fichiers résident dans IPFS. Les preuves Merkle et le registre Fabric permettent de contrôler les extraits retrouvés avant leur transmission au modèle.
 
-## Structure
+Le document [ARCHITECTURE.md](ARCHITECTURE.md) explique les décisions de conception, les preuves produites et leurs limites. Il sert de référence technique pour l’article.
 
-| Dossier | Contenu |
-| --- | --- |
-| [blockchain/chaincodes/](blockchain/chaincodes) | Contrats Go du registre documentaire et de la gouvernance des workspaces. |
-| [blockchain/gateway/](blockchain/gateway) | Passerelle FastAPI et clients Fabric et IPFS. |
-| [infra/ipfs/](infra/ipfs) | Configuration Docker Compose du nœud Kubo. |
-| [backend/](backend) | API applicative de dépôt et vérification du document avant son inscription dans Fabric. |
-| [frontend/](frontend) | Interface de chat React en anglais avec consultation des sources. |
-| [rag/](rag) | Pipeline RAG, tests et démonstration sur le réseau réel. |
-| [audit/](audit/README.md) | Audit d’intégrité par version, attestations signées et vérification via Org2. |
-| [docs/](docs) | Documentation de l’architecture et du démarrage. |
+## Démarrage pour l’équipe
 
-Le dossier local `fabric/` contient les binaires et les fichiers générés du réseau de test. Il reste à la racine du dépôt. Les scripts IPFS gardent le nom de projet Compose `ipfs` pour retrouver les volumes existants.
+Sur Windows, démarre **Docker Desktop** et active son intégration avec **Ubuntu/WSL2**. Sous Linux, utilise Docker Engine avec le plugin Compose. Le lancement nécessite **Docker Engine 28 ou plus récent** avec **Docker Compose v2.30 ou plus récent**, une connexion Internet pour les images et les modèles, et de l’espace disque pour les images et les modèles. Prévois environ 20 Go d’espace disponible pour le premier démarrage. Les modèles tournent sur CPU avec la configuration fournie. Le modèle de génération par défaut est `qwen2.5:7b-instruct` et son téléchargement représente environ 4,7 Go. L’encodeur multilingue est téléchargé lors de sa première utilisation.
 
-## Démarrage local
-
-Pour une première installation, lancer `bash up.sh` à la racine. Pour un réseau déjà initialisé, redémarrer ses conteneurs existants afin de réutiliser le canal et les volumes.
-
-Créer l’environnement de la passerelle, puis lancer le serveur interne.
+Lance les commandes suivantes depuis le dossier du dépôt.
 
 ```bash
-cd blockchain/gateway
-python3 -m venv venv
-source venv/bin/activate
-python -m pip install requests fastapi uvicorn python-multipart
-python -m uvicorn gateway_api:app --host 127.0.0.1 --port 8001
+git switch integration/rag-fabric
+git pull --ff-only origin integration/rag-fabric
+bash start.sh
 ```
 
-Le [guide Fabric et IPFS](docs/hyperledger-fabric.md) détaille le réseau, le test SDK et l’audit. Le [guide RAG](rag/README.md) explique l’installation du module et la démonstration intégrée.
+Une fois le démarrage terminé, ouvre [http://127.0.0.1:8088](http://127.0.0.1:8088). Le premier lancement initialise un réseau Fabric dédié, un canal, trois chaincodes, les clés d’audit et les comptes ci-dessous. Les volumes de `chainrag-team` sont propres à cette installation. L’application démarre avec **zéro workspace et zéro document**. Les comptes et les données créés ensuite persistent entre les lancements.
+
+Si le port `8088` est occupé, lance `CHAINRAG_PORT=8090 bash start.sh`. Pour personnaliser le mot de passe initial, définis `CHAINRAG_TEST_PASSWORD` avant le premier démarrage. Cela agit sur les comptes créés à l’initialisation. Le mot de passe partagé ci-dessous est destiné aux tests locaux, accessibles depuis la boucle locale.
+
+## Comptes de test
+
+Le mot de passe par défaut de chaque compte est **`adminadmin123`**.
+
+| Compte | Droits initiaux |
+| --- | --- |
+| `system_admin` | Administrateur système. Crée les workspaces, nomme les managers et gère les comptes. |
+| `workspace_manager` | Éligible à une nomination comme Workspace Manager. Ses droits prennent effet dans les espaces attribués. |
+| `document_manager` | Compte standard à affecter au rôle Document Manager dans un espace. |
+| `end_user` | Compte standard à affecter au rôle End User pour accéder au chat. |
+| `auditor` | Mandat global enregistré dans Fabric. Accède aux audits des workspaces actifs dès leur création. |
+
+## Premier parcours de test
+
+1. Avec `system_admin`, ouvre **Workspaces → Create workspace** et nomme `workspace_manager`.
+2. Avec `workspace_manager`, ouvre **Members**. Affecte `document_manager` comme **Document Manager** et `end_user` comme **End User**.
+3. Avec `document_manager`, dépose un fichier TXT sans données sensibles dans **Documents → New upload**. Son statut devient **Pending review**.
+4. Avec `workspace_manager`, ouvre **Review**, vérifie le document et approuve-le. La version passe à **Approved** et devient utilisable par le chat.
+5. Avec `end_user`, pose une question à laquelle le document permet de répondre. Inspecte **Sources** pour voir l’extrait, la version et les preuves, puis copie le **Query ID** dans **Answer details**.
+6. Avec `auditor`, ouvre **Audit → Evidence tools** pour retrouver et ancrer le journal du Query ID. Lance ensuite **Run audit** pour le workspace. Dans le rapport, vérifie le **CID IPFS**, le **SHA-256** et la transaction **Fabric**. Télécharge le rapport signé, puis importe-le dans **Verify report**.
+
+## Arrêt et diagnostic
+
+```bash
+bash stop.sh
+```
+
+Cette commande arrête les services en conservant leurs volumes. Relance `bash start.sh` pour les retrouver.
+
+```bash
+docker compose ps -a
+docker compose logs --tail=80 fabric-provision bootstrap backend
+```
+
+Si le téléchargement du modèle échoue, vérifie l’accès au registre Ollama, puis relance `bash start.sh`. Les images déjà construites et les données sont réutilisées. Les tâches `fabric-assets`, `fabric-provision` et `bootstrap` terminent normalement avec le code `0`. Le réseau Fabric et les services de données sont accessibles aux conteneurs. Le frontend est le seul service publié sur la machine.
+
+Le guide [RAG](rag/README.md) décrit les tests et l’évaluation du module IA. Les exemples conservés dans ce module servent aux tests et à l’évaluation. Le démarrage de l’application ne les charge pas.

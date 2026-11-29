@@ -1,7 +1,8 @@
 import hashlib
+import os
 import requests
 
-IPFS_API = "http://127.0.0.1:5001/api/v0"
+IPFS_API = os.environ.get("CHAINRAG_IPFS_RPC_URL", "http://127.0.0.1:5001/api/v0")
 
 
 def compute_sha256(file_bytes: bytes) -> str:

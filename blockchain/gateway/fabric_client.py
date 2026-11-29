@@ -4,9 +4,9 @@ import os
 import subprocess
 from pathlib import Path
 
-NETWORK_DIR = Path(__file__).resolve().parents[2] / "fabric" / "fabric-samples" / "test-network"
+NETWORK_DIR = Path(os.environ.get("CHAINRAG_FABRIC_STATE") or Path(__file__).resolve().parents[2] / "fabric" / "fabric-samples" / "test-network")
 BIN_DIR = NETWORK_DIR.parent / "bin"
-CONFIG_DIR = NETWORK_DIR.parent / "config"
+CONFIG_DIR = Path(os.environ.get("FABRIC_CFG_PATH") or NETWORK_DIR.parent / "config")
 CHANNEL = "chainrag-channel"
 
 
@@ -22,7 +22,7 @@ def _org1_env() -> dict:
     env["CORE_PEER_MSPCONFIGPATH"] = str(
         NETWORK_DIR / "organizations/peerOrganizations/org1.example.com/users/Admin@org1.example.com/msp"
     )
-    env["CORE_PEER_ADDRESS"] = "localhost:7051"
+    env["CORE_PEER_ADDRESS"] = os.environ.get("CHAINRAG_FABRIC_ORG1", "localhost:7051")
     return env
 
 
@@ -34,13 +34,13 @@ def _invoke(cc_name: str, fn: str, args: list, *, signer_msp: Path | None = None
     payload = json.dumps({"function": fn, "Args": [str(a) for a in args]})
     cmd = [
         "peer", "chaincode", "invoke",
-        "-o", "localhost:7050",
+        "-o", os.environ.get("CHAINRAG_FABRIC_ORDERER", "localhost:7050"),
         "--ordererTLSHostnameOverride", "orderer.example.com",
         "--tls", "--cafile", str(orderer_ca),
         "-C", CHANNEL,
         "-n", cc_name,
-        "--peerAddresses", "localhost:7051", "--tlsRootCertFiles", str(org1_ca),
-        "--peerAddresses", "localhost:9051", "--tlsRootCertFiles", str(org2_ca),
+        "--peerAddresses", os.environ.get("CHAINRAG_FABRIC_ORG1", "localhost:7051"), "--tlsRootCertFiles", str(org1_ca),
+        "--peerAddresses", os.environ.get("CHAINRAG_FABRIC_ORG2", "localhost:9051"), "--tlsRootCertFiles", str(org2_ca),
         "--waitForEvent",
         "-c", payload,
     ]

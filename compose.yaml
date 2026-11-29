@@ -1,0 +1,360 @@
+name: chainrag-team
+
+x-local-proxy: &local-proxy
+  NO_PROXY: &local-hosts localhost,127.0.0.1,orderer.example.com,peer0.org1.example.com,peer0.org2.example.com,document-registry,workspace-governance,audit-registry,postgres,ipfs,qdrant,ollama,backend,gateway,verifier
+  no_proxy: *local-hosts
+
+x-app: &app
+  image: chainrag-team/application:local
+  build:
+    context: .
+    dockerfile: infra/container/Dockerfile
+    target: application
+
+x-ollama: &ollama
+  image: chainrag-team/ollama:local
+  build:
+    context: .
+    dockerfile: infra/container/Dockerfile
+    target: ollama
+
+x-fabric-tools: &fabric-tools
+  image: chainrag-team/fabric-tools:local
+  build:
+    context: .
+    dockerfile: infra/container/Dockerfile
+    target: fabric-init
+
+x-chaincode: &chaincode
+  image: chainrag-team/chaincode:local
+  build:
+    context: .
+    dockerfile: infra/container/Dockerfile
+    target: chaincode
+  depends_on:
+    fabric-assets:
+      condition: service_completed_successfully
+  volumes:
+    - fabric-assets:/fabric-state:ro
+  networks: [ledger]
+  restart: unless-stopped
+
+x-peer: &peer
+  image: hyperledger/fabric-peer:2.5.15
+  command: ["peer", "node", "start"]
+  depends_on:
+    fabric-assets:
+      condition: service_completed_successfully
+  networks: [ledger]
+  restart: unless-stopped
+
+x-peer-env: &peer-env
+  <<: *local-proxy
+  CORE_PEER_TLS_ENABLED: "true"
+  CORE_PEER_TLS_CERT_FILE: /identity/tls/server.crt
+  CORE_PEER_TLS_KEY_FILE: /identity/tls/server.key
+  CORE_PEER_TLS_ROOTCERT_FILE: /identity/tls/ca.crt
+  CORE_PEER_MSPCONFIGPATH: /identity/msp
+  CORE_PEER_GOSSIP_USELEADERELECTION: "false"
+  CORE_PEER_GOSSIP_ORGLEADER: "true"
+  CORE_PEER_GOSSIP_SKIPHANDSHAKE: "true"
+  CORE_CHAINCODE_EXTERNALBUILDERS: '[{"name":"ccaas","path":"/opt/hyperledger/ccaas_builder"}]'
+  CORE_LEDGER_HISTORY_ENABLEHISTORYDATABASE: "true"
+
+x-client-env: &client-env
+  <<: *local-proxy
+  CHAINRAG_FABRIC_STATE: /fabric-state
+  CHAINRAG_FABRIC_ORG1: peer0.org1.example.com:7051
+  CHAINRAG_FABRIC_ORG2: peer0.org2.example.com:9051
+  CHAINRAG_FABRIC_ORDERER: orderer.example.com:7050
+  CHAINRAG_IPFS_RPC_URL: http://ipfs:5001/api/v0
+
+x-database-env: &database-env
+  CHAINRAG_DATABASE_URL: postgresql://chainrag@postgres:5432/chainrag
+  PGPASSWORD: ${CHAINRAG_DB_PASSWORD:-chainrag-local-postgres}
+
+services:
+  fabric-assets:
+    <<: *fabric-tools
+    command: ["prepare"]
+    volumes:
+      - fabric-assets:/fabric-state
+
+  orderer:
+    hostname: orderer.example.com
+    image: hyperledger/fabric-orderer:2.5.15
+    depends_on:
+      fabric-assets:
+        condition: service_completed_successfully
+    networks:
+      ledger:
+        aliases: [orderer.example.com]
+    environment:
+      <<: *local-proxy
+      ORDERER_GENERAL_LISTENADDRESS: 0.0.0.0
+      ORDERER_GENERAL_LISTENPORT: "7050"
+      ORDERER_GENERAL_LOCALMSPID: OrdererMSP
+      ORDERER_GENERAL_LOCALMSPDIR: /identity/msp
+      ORDERER_GENERAL_TLS_ENABLED: "true"
+      ORDERER_GENERAL_TLS_PRIVATEKEY: /identity/tls/server.key
+      ORDERER_GENERAL_TLS_CERTIFICATE: /identity/tls/server.crt
+      ORDERER_GENERAL_TLS_ROOTCAS: '[/identity/tls/ca.crt]'
+      ORDERER_GENERAL_BOOTSTRAPMETHOD: none
+      ORDERER_CHANNELPARTICIPATION_ENABLED: "true"
+      ORDERER_ADMIN_LISTENADDRESS: 0.0.0.0:7053
+      ORDERER_ADMIN_TLS_ENABLED: "true"
+      ORDERER_ADMIN_TLS_PRIVATEKEY: /identity/tls/server.key
+      ORDERER_ADMIN_TLS_CERTIFICATE: /identity/tls/server.crt
+      ORDERER_ADMIN_TLS_ROOTCAS: '[/identity/tls/ca.crt]'
+      ORDERER_ADMIN_TLS_CLIENTAUTHREQUIRED: "true"
+      ORDERER_ADMIN_TLS_CLIENTROOTCAS: '[/identity/tls/ca.crt]'
+      ORDERER_FILELEDGER_LOCATION: /var/hyperledger/production/orderer
+    volumes:
+      - type: volume
+        source: fabric-assets
+        target: /identity
+        read_only: true
+        volume:
+          subpath: organizations/ordererOrganizations/example.com/orderers/orderer.example.com
+      - orderer-data:/var/hyperledger/production/orderer
+    restart: unless-stopped
+
+  peer-org1:
+    <<: *peer
+    hostname: peer0.org1.example.com
+    networks:
+      ledger:
+        aliases: [peer0.org1.example.com]
+    environment:
+      <<: *peer-env
+      CORE_PEER_ID: peer0.org1.example.com
+      CORE_PEER_LOCALMSPID: Org1MSP
+      CORE_PEER_ADDRESS: peer0.org1.example.com:7051
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:7051
+      CORE_PEER_CHAINCODEADDRESS: peer0.org1.example.com:7052
+      CORE_PEER_CHAINCODELISTENADDRESS: 0.0.0.0:7052
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer0.org1.example.com:7051
+    volumes:
+      - type: volume
+        source: fabric-assets
+        target: /identity
+        read_only: true
+        volume:
+          subpath: organizations/peerOrganizations/org1.example.com/peers/peer0.org1.example.com
+      - org1-data:/var/hyperledger/production
+
+  peer-org2:
+    <<: *peer
+    hostname: peer0.org2.example.com
+    networks:
+      ledger:
+        aliases: [peer0.org2.example.com]
+    environment:
+      <<: *peer-env
+      CORE_PEER_ID: peer0.org2.example.com
+      CORE_PEER_LOCALMSPID: Org2MSP
+      CORE_PEER_ADDRESS: peer0.org2.example.com:9051
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:9051
+      CORE_PEER_CHAINCODEADDRESS: peer0.org2.example.com:9052
+      CORE_PEER_CHAINCODELISTENADDRESS: 0.0.0.0:9052
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer0.org2.example.com:9051
+    volumes:
+      - type: volume
+        source: fabric-assets
+        target: /identity
+        read_only: true
+        volume:
+          subpath: organizations/peerOrganizations/org2.example.com/peers/peer0.org2.example.com
+      - org2-data:/var/hyperledger/production
+
+  document-registry:
+    <<: *chaincode
+    command: ["document_registry"]
+
+  workspace-governance:
+    <<: *chaincode
+    command: ["workspace_governance"]
+
+  audit-registry:
+    <<: *chaincode
+    command: ["audit_registry"]
+
+  fabric-provision:
+    <<: *fabric-tools
+    command: ["provision"]
+    environment: *local-proxy
+    depends_on:
+      orderer:
+        condition: service_started
+      peer-org1:
+        condition: service_started
+      peer-org2:
+        condition: service_started
+      document-registry:
+        condition: service_started
+      workspace-governance:
+        condition: service_started
+      audit-registry:
+        condition: service_started
+    volumes:
+      - fabric-assets:/fabric-state:ro
+    networks: [ledger]
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: chainrag
+      POSTGRES_DB: chainrag
+      POSTGRES_PASSWORD: ${CHAINRAG_DB_PASSWORD:-chainrag-local-postgres}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "chainrag", "-d", "chainrag"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+    restart: unless-stopped
+
+  ipfs:
+    image: ipfs/kubo:v0.26.0
+    command: ["daemon", "--offline", "--migrate=true"]
+    volumes:
+      - ipfs-data:/data/ipfs
+    restart: unless-stopped
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.0
+    volumes:
+      - qdrant-data:/qdrant/storage
+    restart: unless-stopped
+
+  ollama:
+    <<: *ollama
+    environment: *local-proxy
+    volumes:
+      - ollama-data:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "OLLAMA_HOST=http://127.0.0.1:11434 ollama list"]
+      interval: 3s
+      timeout: 5s
+      retries: 25
+    restart: unless-stopped
+
+  ollama-model:
+    <<: *ollama
+    command: ["pull", "${OLLAMA_MODEL:-qwen2.5:7b-instruct}"]
+    environment:
+      <<: *local-proxy
+      OLLAMA_HOST: http://ollama:11434
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  bootstrap:
+    <<: *app
+    command: ["bootstrap"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      fabric-provision:
+        condition: service_completed_successfully
+    environment:
+      <<: [*client-env, *database-env]
+      CHAINRAG_TEST_PASSWORD: ${CHAINRAG_TEST_PASSWORD:-adminadmin123}
+    volumes:
+      - fabric-assets:/fabric-state:ro
+      - audit-shared:/audit-shared
+      - audit-private:/audit-private
+      - audit-encryption:/audit-encryption
+    networks: [ledger, default]
+
+  gateway:
+    <<: *app
+    command: ["gateway"]
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      ipfs:
+        condition: service_started
+    environment: *client-env
+    volumes:
+      - fabric-assets:/fabric-state:ro
+      - audit-shared:/audit-shared:ro
+    networks: [ledger, default]
+    restart: unless-stopped
+
+  verifier:
+    <<: *app
+    command: ["verifier"]
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      ipfs:
+        condition: service_started
+    environment:
+      <<: *client-env
+      CHAINRAG_AUDIT_PRIVATE_KEY: /audit-private/private.pem
+    volumes:
+      - fabric-assets:/fabric-state:ro
+      - audit-shared:/audit-shared:ro
+      - audit-private:/audit-private:ro
+    networks: [ledger, default]
+    restart: unless-stopped
+
+  backend:
+    <<: *app
+    command: ["backend"]
+    depends_on: [gateway, verifier, qdrant, ollama]
+    environment:
+      <<: [*database-env, *local-proxy]
+      FABRIC_GATEWAY_URL: http://gateway:8001
+      CHAINRAG_IPFS_RPC_URL: http://ipfs:5001/api/v0
+      CHAINRAG_AUDIT_VERIFIER_URL: http://verifier:8003
+      CHAINRAG_AUDIT_PUBLIC_KEY: /audit-shared/public.pem
+      CHAINRAG_AUDIT_REPORT_KEY_FILE: /audit-encryption/report-aes-key
+      QDRANT_URL: http://qdrant:6333
+      HF_HOME: /models
+      EMBEDDING_DEVICE: cpu
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b-instruct}
+      OLLAMA_TIMEOUT: ${OLLAMA_TIMEOUT:-180}
+    volumes:
+      - audit-shared:/audit-shared:ro
+      - audit-encryption:/audit-encryption:ro
+      - embedding-data:/models
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/auth/session', timeout=3)"]
+      interval: 4s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: infra/container/Dockerfile
+      target: frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${CHAINRAG_PORT:-8088}:80"
+    restart: unless-stopped
+
+networks:
+  ledger:
+    internal: true
+
+volumes:
+  fabric-assets:
+  orderer-data:
+  org1-data:
+  org2-data:
+  postgres-data:
+  ipfs-data:
+  qdrant-data:
+  ollama-data:
+  embedding-data:
+  audit-shared:
+  audit-private:
+  audit-encryption:

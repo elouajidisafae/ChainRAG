@@ -4,10 +4,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/hyperledger/fabric-chaincode-go/shim"
 	"github.com/hyperledger/fabric-contract-api-go/contractapi"
 )
 
@@ -483,7 +485,15 @@ func main() {
 		fmt.Printf("Erreur creation chaincode DocumentRegistry: %s", err.Error())
 		return
 	}
-	if err := chaincode.Start(); err != nil {
+	start := chaincode.Start
+	if address := os.Getenv("CHAINRAG_CHAINCODE_ADDRESS"); address != "" {
+		server := &shim.ChaincodeServer{
+			CCID: os.Getenv("CHAINRAG_CHAINCODE_ID"), Address: address,
+			CC: chaincode, TLSProps: shim.TLSProperties{Disabled: true},
+		}
+		start = server.Start
+	}
+	if err := start(); err != nil {
 		fmt.Printf("Erreur demarrage chaincode: %s", err.Error())
 	}
 }

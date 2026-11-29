@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
 	"regexp"
 
+	"github.com/hyperledger/fabric-chaincode-go/shim"
 	"github.com/hyperledger/fabric-contract-api-go/contractapi"
 )
 
@@ -169,7 +171,15 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := cc.Start(); err != nil {
+	start := cc.Start
+	if address := os.Getenv("CHAINRAG_CHAINCODE_ADDRESS"); address != "" {
+		server := &shim.ChaincodeServer{
+			CCID: os.Getenv("CHAINRAG_CHAINCODE_ID"), Address: address,
+			CC: cc, TLSProps: shim.TLSProperties{Disabled: true},
+		}
+		start = server.Start
+	}
+	if err := start(); err != nil {
 		log.Fatal(err)
 	}
 }

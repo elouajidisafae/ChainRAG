@@ -9,11 +9,11 @@ import time
 from pathlib import Path
 import requests
 
-NETWORK_DIR = Path(__file__).resolve().parents[2] / "fabric" / "fabric-samples" / "test-network"
+NETWORK_DIR = Path(os.environ.get("CHAINRAG_FABRIC_STATE") or Path(__file__).resolve().parents[2] / "fabric" / "fabric-samples" / "test-network")
 BIN_DIR = NETWORK_DIR.parent / "bin"
-CONFIG_DIR = NETWORK_DIR.parent / "config"
+CONFIG_DIR = Path(os.environ.get("FABRIC_CFG_PATH") or NETWORK_DIR.parent / "config")
 CHANNEL = "chainrag-channel"
-IPFS_API = "http://127.0.0.1:5001/api/v0"
+IPFS_API = os.environ.get("CHAINRAG_IPFS_RPC_URL", "http://127.0.0.1:5001/api/v0")
 
 
 def org2_env() -> dict:
@@ -28,7 +28,7 @@ def org2_env() -> dict:
     env["CORE_PEER_MSPCONFIGPATH"] = str(
         NETWORK_DIR / "organizations/peerOrganizations/org2.example.com/users/Admin@org2.example.com/msp"
     )
-    env["CORE_PEER_ADDRESS"] = "localhost:9051"
+    env["CORE_PEER_ADDRESS"] = os.environ.get("CHAINRAG_FABRIC_ORG2", "localhost:9051")
     return env
 
 
