@@ -2,7 +2,7 @@
 
 ChainRAG associe un assistant documentaire à Hyperledger Fabric. Les workspaces déterminent qui peut déposer, valider, consulter ou auditer les sources. Les fichiers résident dans IPFS. Les preuves Merkle et le registre Fabric permettent de contrôler les extraits retrouvés avant leur transmission au modèle.
 
-Le document [ARCHITECTURE.md](ARCHITECTURE.md) explique les décisions de conception, les preuves produites et leurs limites. Il sert de référence technique pour l’article.
+Le document [ARCHITECTURE.md](ARCHITECTURE.md) explique les décisions de conception, les preuves produites et leurs limites. Le [dossier de référence pour l’article](ARTICLE_CHAINRAG.md) développe les contributions de ChainRAG, le choix de Fabric et les scénarios d’évaluation.
 
 ## Démarrage pour l’équipe
 
