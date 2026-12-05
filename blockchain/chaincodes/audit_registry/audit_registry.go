@@ -20,7 +20,7 @@ type QueryAnchor struct {
 	WorkspaceID string `json:"workspace_id"`
 	LogSHA256   string `json:"log_sha256"`
 	TxID        string `json:"tx_id"`
-	AnchoredBy  string `json:"anchored_by,omitempty"`
+	AnchoredBy  string `json:"anchored_by,omitempty" metadata:",optional"`
 }
 
 type AuditRegistry struct {

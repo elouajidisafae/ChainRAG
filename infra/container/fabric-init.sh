@@ -71,17 +71,15 @@ for name in "${contracts[@]}"; do
   peer_env 1 7051
   sequence=1
   release=1
-  if [[ "$name" == audit_registry ]]; then sequence=2; release=2; fi
+  if [[ "$name" == audit_registry ]]; then release=3; fi
   committed="$(peer lifecycle chaincode querycommitted --channelID "$channel" --name "$name" 2>/dev/null || true)"
-  if [[ "$name" == audit_registry && "$committed" == *"Version: 2,"* ]]; then continue; fi
-  if [[ "$committed" =~ Sequence:[[:space:]]+([0-9]+) ]] && (( BASH_REMATCH[1] >= sequence )); then
-    continue
+  if [[ "$committed" =~ Sequence:[[:space:]]+([0-9]+) ]]; then
+    if [[ "$name" != audit_registry || "$committed" == *"Version: $release,"* ]]; then
+      continue
+    fi
+    sequence=$((BASH_REMATCH[1] + 1))
   fi
   package_id="$(cat "$state/$name.id")"
-  # A new channel starts at sequence 1. Existing audit registries upgrade to 2.
-  if [[ -z "$committed" && "$name" == audit_registry ]]; then
-    sequence=1
-  fi
   for org in 1 2; do
     if [[ "$org" == 1 ]]; then peer_env 1 7051; else peer_env 2 9051; fi
     if ! peer lifecycle chaincode queryinstalled | grep -Fq "$package_id"; then

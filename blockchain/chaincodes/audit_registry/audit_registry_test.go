@@ -133,3 +133,26 @@ func TestReportAnchorPreservesAuditorAndScope(t *testing.T) {
 		t.Fatalf("unrelated auditor index: %v %v", rows, err)
 	}
 }
+
+func TestReadQueryAnchorRecordedBeforeActorWasStored(t *testing.T) {
+	cc, err := contractapi.NewChaincode(&AuditRegistry{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := shimtest.NewMockStub("audit_registry", cc)
+	key := "QUERY_AUDIT_238b2c82-9eae-492f-b09c-29d7ae128db9"
+	original := `{"query_id":"238b2c82-9eae-492f-b09c-29d7ae128db9","workspace_id":"WS1","log_sha256":"` + strings.Repeat("a", 64) + `","tx_id":"original-tx"}`
+	stub.MockTransactionStart("setup")
+	if err := stub.PutState(key, []byte(original)); err != nil {
+		t.Fatal(err)
+	}
+	stub.MockTransactionEnd("setup")
+
+	response := stub.MockInvoke("read", [][]byte{[]byte("GetQueryAnchor"), []byte("238b2c82-9eae-492f-b09c-29d7ae128db9")})
+	if response.Status != shim.OK || !strings.Contains(string(response.Payload), `"tx_id":"original-tx"`) {
+		t.Fatalf("legacy anchor could not be read: %+v", response)
+	}
+	if string(stub.State[key]) != original {
+		t.Fatal("reading the anchor changed the original record")
+	}
+}
