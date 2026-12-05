@@ -589,3 +589,18 @@ h1, h2, h3, p { margin: 0; }
 .demo-digests dd { margin: 0 0 9px; overflow-wrap: anywhere; }
 .demo-success { color: var(--accent); }
 .demo-failure { color: light-dark(#a43e23, #fa9b82); }
+
+.simulation-player { width: 100%; border: 1px solid var(--line); border-radius: 13px; overflow: hidden; background: var(--sidebar); }
+.simulation-stage { padding: clamp(16px, 4vw, 30px); background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--accent) 17%, var(--surface)), var(--surface) 75%); }
+.simulation-stage h4 { margin: 0 0 15px; text-align: center; font-size: clamp(17px, 3vw, 25px); }
+.simulation-flow { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: center; max-width: 680px; margin: auto; }
+.simulation-flow > div { display: grid; place-items: center; align-content: center; gap: 9px; min-height: 94px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: center; font-size: 13px; animation: simulation-appear .4s ease-out both; }
+.simulation-flow > div:last-child { border-color: var(--accent); animation-delay: .2s; }
+.simulation-flow svg { color: var(--accent); }
+.simulation-transition { animation: simulation-appear .4s ease-out .1s both; }
+.simulation-controls { display: flex; align-items: center; gap: 12px; padding: 10px; border-top: 1px solid var(--line); }
+.simulation-controls label { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; }
+.simulation-controls input { width: 100%; min-width: 0; accent-color: var(--accent); }
+.simulation-controls span { white-space: nowrap; color: var(--muted); font-size: 12px; }
+@keyframes simulation-appear { from { opacity: .25; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .simulation-flow > div, .simulation-transition { animation: none; } }

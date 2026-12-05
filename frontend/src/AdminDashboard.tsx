@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Activity, ArrowRight, Boxes, Fingerprint, GitBranch, LayoutDashboard, ShieldCheck } from 'lucide-react';
 import * as report from './simulationReport';
+import { SimulationPlayer } from './SimulationPlayer';
 
 const workshops = [
   { title: 'From Document to Answer', icon: Boxes },
@@ -255,6 +256,7 @@ export function AdminDashboard() {
           </button>)}</nav>
         <div className="demo-content">
           <h3>{workshops[module].title}</h3>
+          <SimulationPlayer key={module} lesson={module} />
           {module === 0 && <Steps />}
           {module === 1 && <MerkleExplorer />}
           {module === 2 && <Steps governance />}
