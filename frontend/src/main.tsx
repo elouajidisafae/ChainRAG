@@ -6,6 +6,7 @@ import {
   Link2, LoaderCircle, MessageSquare, Moon, Plus, ShieldCheck, Sun, Users, X,
 } from 'lucide-react';
 import { AdminAuditAccess } from './AdminAuditAccess';
+import { AdminDashboard } from './AdminDashboard';
 import { AdminMaintenance } from './AdminMaintenance';
 import { AdminUsers } from './AdminUsers';
 import { AdminWorkspaces } from './AdminWorkspaces';
@@ -153,7 +154,7 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
   const [requestedView, setView] = useState<WorkspaceView | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadFormOpen, setUploadFormOpen] = useState(false);
-  const [adminPage, setAdminPage] = useState<'workspaces' | 'users' | 'maintenance'>('workspaces');
+  const [adminPage, setAdminPage] = useState<'dashboard' | 'workspaces' | 'users' | 'maintenance'>('dashboard');
   const [adminUserPage, setAdminUserPage] = useState<'accounts' | 'managers' | 'auditors'>('accounts');
   const documentWorkspaces = availableWorkspaces.filter((item) => ['Document Manager', 'Workspace Manager'].includes(item.role));
   const reviewWorkspaces = availableWorkspaces.filter((item) => item.role === 'Workspace Manager');
@@ -486,11 +487,11 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
             aria-current={showMembers ? 'page' : undefined} onClick={() => openPage('members')}><Users size={16} /> Members</button>}
           {auditWorkspaces.length > 0 && <button className="outline-button" disabled={pending || uploading}
             aria-current={showAudit ? 'page' : undefined} onClick={() => openPage('audit')}><ShieldCheck size={16} /> Audit</button>}
-          {session.is_system_admin && (['workspaces', 'users', 'maintenance'] as const).map(page =>
+          {session.is_system_admin && (['dashboard', 'workspaces', 'users', 'maintenance'] as const).map(page =>
             <button key={page} className="outline-button" disabled={pending || uploading}
               aria-current={showAdmin && adminPage === page ? 'page' : undefined}
               onClick={() => { setAdminPage(page); openPage('admin'); }}>
-              {{ workspaces: 'Workspaces', users: 'Users', maintenance: 'Maintenance' }[page]}
+              {{ dashboard: 'Dashboard', workspaces: 'Workspaces', users: 'Users', maintenance: 'Maintenance' }[page]}
             </button>)}
           {session.history_enabled && <button className="outline-button" disabled={pending || uploading}
             aria-current={showActivity ? 'page' : undefined} onClick={() => openPage('activity')}>
@@ -534,7 +535,7 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
       </aside>}
 
       {showActivity ? <MyActivity admin={Boolean(session.is_system_admin)} onOpenConversation={resumeConversation} initialWorkspace={availableWorkspaces.some(item => item.workspace_id === workspaceSelection) ? workspaceSelection : ''} />
-        : showAdmin ? (adminPage === 'maintenance' ? <AdminMaintenance /> : adminPage === 'users' && adminUserPage !== 'auditors' ? <AdminUsers key={adminUserPage} managersOnly={adminUserPage === 'managers'} onBusy={setUploading} />
+        : showAdmin ? (adminPage === 'dashboard' ? <AdminDashboard /> : adminPage === 'maintenance' ? <AdminMaintenance /> : adminPage === 'users' && adminUserPage !== 'auditors' ? <AdminUsers key={adminUserPage} managersOnly={adminUserPage === 'managers'} onBusy={setUploading} />
         : adminPage === 'users' && adminUserPage === 'auditors' ? <AdminAuditAccess onBusy={setUploading} onChanged={() => setWorkspacesRevision(value => value + 1)} />
         : <AdminWorkspaces onBusy={setUploading} onCreated={() => setWorkspacesRevision((value) => value + 1)} />) : showAudit ? <AuditReports workspaces={auditWorkspaces} onBusy={setUploading} /> : !workspace || !view ? <main className="main">
         <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>{showChat ? 'Document chat' : showDocuments ? 'Documents' : showMembers ? 'Members' : showAudit ? 'Audit' : showReview ? 'Review' : 'Workspaces'}</h1></div>{fullWorkspacePage && workspaceControl}</header>

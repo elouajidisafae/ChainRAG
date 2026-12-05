@@ -556,3 +556,36 @@ h1, h2, h3, p { margin: 0; }
 
 .case-header-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .case-header-actions .upload-submit { margin: 0; }
+
+.admin-dashboard { display: grid; align-content: start; gap: 18px; }
+.admin-dashboard > .upload-card { width: 100%; max-width: none; }
+.admin-dashboard h2 { display: flex; align-items: center; gap: 9px; }
+.admin-dashboard h2 svg, .demo-modules svg { color: var(--accent); flex: none; }
+.demo-metrics, .demo-modules { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); margin-block: 14px; }
+.demo-metrics > div, .demo-panel, .demo-tree-row > div { border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-width: 0; }
+.demo-metrics > div { display: grid; gap: 6px; }
+.demo-metrics span, .demo-sample, .demo-digests dt { color: var(--muted); font-size: 13px; }
+.demo-metrics strong { font-size: 20px; }
+.demo-metrics meter { width: 100%; height: 10px; accent-color: var(--accent); }
+.demo-services { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px; padding: 0; list-style: none; }
+.demo-services li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 9px; border: 1px solid var(--line); border-radius: 8px; }
+.demo-modules .outline-button { justify-content: flex-start; text-align: left; min-height: 48px; }
+.demo-modules [aria-pressed="true"], .demo-chunks [aria-pressed="true"], .demo-steps [aria-current="step"] {
+  color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+.demo-content { display: grid; justify-items: start; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+.demo-content p { line-height: 1.5; margin-block: 4px; }
+.demo-steps, .demo-chunks { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.demo-panel, .demo-editor, .demo-tree, .demo-json { width: 100%; }
+.demo-editor { display: grid; gap: 6px; }
+.demo-editor textarea, .demo-json { padding: 12px; border: 1px solid var(--line); border-radius: 8px; color: inherit; background: var(--sidebar); }
+.demo-editor textarea { min-height: 72px; resize: vertical; }
+.demo-json { overflow: auto; margin: 0; }
+.demo-content > div[aria-live] { width: 100%; }
+.demo-tree { display: grid; gap: 8px; }
+.demo-tree-row { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; }
+.demo-tree-row > div { display: grid; gap: 5px; text-align: center; }
+.demo-tree-row .demo-changed { border-color: light-dark(#a43e23, #fa9b82); }
+.demo-digests dd { margin: 0 0 9px; overflow-wrap: anywhere; }
+.demo-success { color: var(--accent); }
+.demo-failure { color: light-dark(#a43e23, #fa9b82); }
