@@ -195,7 +195,42 @@ function VerifyReportSimulation() {
 }
 
 type Service = { service: string; status: string; checked_at: string };
-type Snapshot = { activeAccounts?: number; accounts?: number; workspaces?: number; services?: Service[] };
+type OverviewItem = { label: string; status: string; tone: 'good' | 'neutral' | 'attention' };
+type Snapshot = { accounts?: OverviewItem[]; workspaces?: OverviewItem[]; services?: Service[] };
+
+function OverviewChart({ title, items, loading }: { title: string; items?: OverviewItem[]; loading: boolean }) {
+  const [selection, setSelection] = useState('');
+  const [expanded, setExpanded] = useState(false);
+  const groups = new Map<string, { count: number; tone: OverviewItem['tone'] }>();
+  for (const item of items ?? []) {
+    const count = (groups.get(item.status)?.count ?? 0) + 1;
+    groups.set(item.status, { count, tone: item.tone });
+  }
+  const selectedStatus = groups.has(selection) ? selection : '';
+  const filtered = items?.filter(item => !selectedStatus || item.status === selectedStatus) ?? [];
+  return <section className="overview-chart" aria-label={title}>
+    <h3>{title}</h3>
+    {items === undefined ? <p>{loading ? 'Loading…' : 'Unavailable'}</p> : !items.length ? <p>No records</p> : <>
+      <div className="overview-chart-bars" role="group" aria-label={title + ' filters'}>
+        {[...groups].map(([status, { count, tone }]) => <button key={status} type="button" className="overview-bar"
+          aria-pressed={selectedStatus === status} onClick={() => { setSelection(selectedStatus === status ? '' : status); setExpanded(false); }}>
+          <span>{status}</span><strong>{count}</strong>
+          <span className="overview-bar-track" aria-hidden="true">
+            <span className={'overview-fill-' + tone} style={{ width: 100 * count / items.length + '%' }} />
+          </span>
+        </button>)}
+      </div>
+      <p className="overview-chart-count" role="status">{filtered.length} of {items.length} matching
+        {selectedStatus && <> · <button type="button" className="outline-button" onClick={() => { setSelection(''); setExpanded(false); }}>Clear filter</button></>}
+      </p>
+      <ul className="overview-chart-list">{(expanded ? filtered : filtered.slice(0, 5)).map(item =>
+        <li key={item.label}><strong>{item.label}</strong><span>{item.status}</span></li>)}</ul>
+      {filtered.length > 5 && <button type="button" className="outline-button" onClick={() => setExpanded(!expanded)}>
+        {expanded ? 'Show fewer' : 'Show all ' + filtered.length}
+      </button>}
+    </>}
+  </section>;
+}
 const serviceNames: Record<string, string> = { operational: 'Operational', unavailable: 'Unavailable', not_ready: 'Not ready', not_checked: 'Not checked' };
 
 export function AdminDashboard() {
@@ -214,10 +249,16 @@ export function AdminDashboard() {
       if (controller.signal.aborted) return;
       const data: Snapshot = {};
       if (users.status === 'fulfilled' && Array.isArray(users.value)) {
-        data.accounts = users.value.length;
-        data.activeAccounts = users.value.filter((account: { is_active: boolean }) => account.is_active).length;
+        data.accounts = users.value.map((account: { user_id: string; is_active: boolean }) => ({
+          label: account.user_id, status: account.is_active ? 'Active' : 'Disabled', tone: account.is_active ? 'good' : 'neutral',
+        }));
       }
-      if (directory.status === 'fulfilled' && Array.isArray(directory.value.workspaces)) data.workspaces = directory.value.workspaces.length;
+      if (directory.status === 'fulfilled' && Array.isArray(directory.value.workspaces)) {
+        data.workspaces = directory.value.workspaces.map((workspace: { name: string; workspace_id: string; is_active: boolean }) => ({
+          label: workspace.name + ' · ' + workspace.workspace_id, status: workspace.is_active ? 'Active' : 'Inactive',
+          tone: workspace.is_active ? 'good' : 'neutral',
+        }));
+      }
       if (health.status === 'fulfilled' && Array.isArray(health.value)) data.services = health.value;
       setSnapshot(data);
     }
@@ -225,8 +266,8 @@ export function AdminDashboard() {
     return () => controller.abort();
   }, [revision]);
   const metrics = [
-    ['Active accounts', snapshot?.activeAccounts, snapshot?.accounts],
-    ['Workspaces', snapshot?.workspaces, undefined],
+    ['Active accounts', snapshot?.accounts?.filter(account => account.status === 'Active').length, snapshot?.accounts?.length],
+    ['Workspaces', snapshot?.workspaces?.length, undefined],
     ['Services operational', snapshot?.services?.filter(service => service.status === 'operational').length, snapshot?.services?.length],
   ] as const;
   const timestamp = snapshot?.services?.reduce((latest, item) => item.checked_at > latest ? item.checked_at : latest, '');
@@ -243,9 +284,14 @@ export function AdminDashboard() {
           {value !== undefined && total !== undefined && total > 0 && <meter min={0} max={total} value={value} aria-label={label} />}
         </div>)}</div>
         {timestamp && <p>Last service check <time dateTime={timestamp}>{new Date(timestamp).toLocaleString('en-GB')}</time></p>}
-        {snapshot?.services?.length ? <ul className="demo-services">{snapshot.services.map(service => <li key={service.service}>
-          <strong>{service.service}</strong><span className={'service-status service-' + service.status}>{serviceNames[service.status] ?? service.status}</span>
-        </li>)}</ul> : null}
+        <div className="overview-charts">
+          <OverviewChart title="Service health" loading={!snapshot} items={snapshot?.services?.map(service => ({
+            label: service.service, status: serviceNames[service.status] ?? service.status,
+            tone: service.status === 'operational' ? 'good' : service.status === 'not_checked' ? 'neutral' : 'attention',
+          }))} />
+          <OverviewChart title="Account status" loading={!snapshot} items={snapshot?.accounts} />
+          <OverviewChart title="Workspace status" loading={!snapshot} items={snapshot?.workspaces} />
+        </div>
       </section>
       <section className="upload-card document-list demo-workshop">
         <h2>How ChainRAG Works</h2>
