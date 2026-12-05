@@ -191,14 +191,25 @@ def collect_workspace(gateway, history, workspace, auditor, checks, period, docu
                         and verify_leaf_proof(bytes.fromhex(leaf), chunk["chunk_index"], chunk["merkle_proof"],
                                               manifest["chunk_count"], manifest["merkle_root"])
                     )
-                status = ("Finding" if anchor["status"] == "MISMATCH" or not consistent or False in proofs else
-                          "Passed" if complete and None not in proofs and anchor["status"] == "VERIFIED"
-                          else "Evidence unavailable")
+                details = "Checked recorded chunk and citation evidence against the Fabric anchor."
+                status = "Evidence unavailable"
+                if anchor["status"] == "MISMATCH" or not consistent or False in proofs:
+                    status = "Finding"
+                elif (evidence["status"] == "ERROR" and evidence.get("response_sha256") is None
+                      and not citations and anchor["status"] == "NOT_ANCHORED"):
+                    status = "Not applicable"
+                    details = "The query failed before an answer was recorded. There is no response hash or Fabric anchor."
+                    if proofs and all(proof is True for proof in proofs):
+                        details += " The source chunk Merkle proofs passed."
+                    elif None in proofs:
+                        details += " Some source chunk Merkle proofs were unavailable."
+                elif complete and None not in proofs and anchor["status"] == "VERIFIED":
+                    status = "Passed"
                 chunk_fields = (*fields, "chunk_index", "chunk_sha256", "chunk_leaf_sha256", "chunk_count",
                                 "merkle_root", "merkle_proof", "merkle_format", "document_status",
                                 "merkle_verified", "fabric_state_sha256")
-                add("rag_traceability", status, str(query_id), "Checked recorded chunk and citation evidence against the Fabric anchor.",
-                    {"anchor": anchor, "leaf_proofs_verified": proofs, "chunks": [{k: chunk[k] for k in chunk_fields if k in chunk} for chunk in chunks],
+                add("rag_traceability", status, str(query_id), details,
+                    {"anchor": anchor, "query_status": evidence["status"], "leaf_proofs_verified": proofs, "chunks": [{k: chunk[k] for k in chunk_fields if k in chunk} for chunk in chunks],
                      "citations": [{k: source[k] for k in fields if k in source} for source in citations]})
             except EVIDENCE_ERRORS:
                 add("rag_traceability", "Evidence unavailable", str(query_id), "Could not verify recorded query evidence.")
