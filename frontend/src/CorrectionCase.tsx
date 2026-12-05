@@ -127,8 +127,25 @@ export function CorrectionCase({ workspace, queryId, manager, userId, preferredS
 
   return <WorkspaceDialog label="Correction case" busy={pending} onClose={onClose}>
     <div className="version-heading"><div><h3>Correction case</h3><p className="source-meta case-query">Query ID <code>{queryId}</code></p></div>
-      <button className="outline-button" disabled={pending} onClick={onClose}>Close</button></div>
+      <div className="case-header-actions">
+        {canRequestCorrection && !closingReport && <button className="upload-submit" disabled={pending}
+          onClick={() => setClosingReport(true)}>No issue found</button>}
+        <button className="outline-button" disabled={pending} onClick={onClose}>Close</button>
+      </div>
+    </div>
     {error && <p className="error" role="alert">{error}</p>}
+    {canRequestCorrection && closingReport && <form className="upload-form review-form case-form" onSubmit={event => {
+      event.preventDefault();
+      void update('CLOSE_NO_ISSUE', { note: resolutionNote });
+    }}>
+      <h4>No issue found</h4>
+      <label>Reason shown to the reporter<textarea required rows={3} maxLength={1000}
+        value={resolutionNote} disabled={pending} onChange={event => setResolutionNote(event.target.value)} /></label>
+      <div className="review-actions">
+        <button className="upload-submit" disabled={pending || !resolutionNote.trim()}>Confirm closure</button>
+        <button type="button" className="outline-button" disabled={pending} onClick={() => setClosingReport(false)}>Cancel</button>
+      </div>
+    </form>}
     {!state && !error && <p role="status">Loading correction case…</p>}
     {state && <>
       <dl className="governance-facts">
@@ -172,18 +189,6 @@ export function CorrectionCase({ workspace, queryId, manager, userId, preferredS
             : 'Submit a new version of this document, then link it below.'}</p></div>
       </div>}
       {manager && !closed && state.status !== 'CLOSURE_PENDING' && details?.can_take_ownership && <button className="upload-submit" disabled={pending} onClick={() => void update('TAKE_OWNERSHIP')}>Take ownership</button>}
-      {canRequestCorrection && (closingReport ? <form className="upload-form review-form case-form" onSubmit={event => {
-        event.preventDefault();
-        void update('CLOSE_NO_ISSUE', { note: resolutionNote });
-      }}>
-        <h4>No issue found</h4>
-        <label>Reason shown to the reporter<textarea required rows={3} maxLength={1000}
-          value={resolutionNote} disabled={pending} onChange={event => setResolutionNote(event.target.value)} /></label>
-        <div className="review-actions">
-          <button className="upload-submit" disabled={pending || !resolutionNote.trim()}>Confirm closure</button>
-          <button type="button" className="outline-button" disabled={pending} onClick={() => setClosingReport(false)}>Cancel</button>
-        </div>
-      </form> : <button className="outline-button" disabled={pending} onClick={() => setClosingReport(true)}>Close report</button>)}
       {canRequestCorrection && !closingReport && <form className="upload-form review-form case-form" onSubmit={event => {
         event.preventDefault();
         if (source) void update('REQUEST_CORRECTION', { doc_id: source.doc_id, version: source.version, assignee, note });

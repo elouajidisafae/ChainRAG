@@ -553,3 +553,6 @@ h1, h2, h3, p { margin: 0; }
 .report-document-group h4 { margin-block: 10px 6px; }
 .report-case-context blockquote { margin: 8px 0 0; padding-inline-start: 10px; border-inline-start: 2px solid var(--accent); }
 .report-case-context p { overflow-wrap: anywhere; }
+
+.case-header-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.case-header-actions .upload-submit { margin: 0; }
