@@ -309,6 +309,7 @@ services:
       <<: [*database-env, *local-proxy]
       FABRIC_GATEWAY_URL: http://gateway:8001
       CHAINRAG_IPFS_RPC_URL: http://ipfs:5001/api/v0
+      CHAINRAG_AUTO_ANCHOR: "1"
       CHAINRAG_AUDIT_VERIFIER_URL: http://verifier:8003
       CHAINRAG_AUDIT_PUBLIC_KEY: /audit-shared/public.pem
       CHAINRAG_AUDIT_REPORT_KEY_FILE: /audit-encryption/report-aes-key

@@ -451,6 +451,19 @@ def require_audit_report_backend(authorization: str = Header(default="")):
         raise HTTPException(403, "Audit report anchoring is reserved for the application backend.")
 
 
+class ApplicationQueryAnchor(BaseModel):
+    workspace_id: str = Field(min_length=1, max_length=128)
+    log_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@app.put("/fabric/audit/queries/{query_id}/automatic-anchor", dependencies=[Depends(require_audit_report_backend)])
+def anchor_application_query(query_id: UUID, request: ApplicationQueryAnchor):
+    try:
+        return fabric_client.fabric_anchor_application_query(str(query_id), request.workspace_id, request.log_sha256)
+    except (RuntimeError, OSError, ValueError) as exc:
+        raise HTTPException(502, "Fabric did not confirm the automatic query anchor.") from exc
+
+
 @app.put("/fabric/audit/reports/{report_id}", dependencies=[Depends(require_audit_report_backend)])
 def anchor_audit_report(report_id: UUID, request: ReportAnchorPayload):
     try:

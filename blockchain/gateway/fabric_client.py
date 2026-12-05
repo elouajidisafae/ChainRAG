@@ -222,6 +222,13 @@ def fabric_anchor_query_log(query_id: str, workspace_id: str, digest: str, audit
     return fabric_get_query_anchor(query_id)
 
 
+
+def fabric_anchor_application_query(query_id: str, workspace_id: str, digest: str):
+    signer = NETWORK_DIR / "organizations/peerOrganizations/org1.example.com/users/User1@org1.example.com/msp"
+    _invoke("audit_registry", "AnchorApplicationQueryLog", [query_id, workspace_id, digest], signer_msp=signer)
+    return fabric_get_query_anchor(query_id)
+
+
 def fabric_manage_workspace_access(workspace_id: str, user_id: str, role: str, active: bool):
     if role == "Workspace Manager":
         return _invoke("workspace_governance", "ReplaceWorkspaceManager", [workspace_id, user_id])

@@ -87,6 +87,11 @@ def test_audit_requires_exact_fabric_role_and_consumes_nonce(monkeypatch, tmp_pa
 
         anchor_path = path + "/anchor"
         envelope = result.json()
+        queued_digest = envelope.pop("attestation_sha256")
+        assert queued_digest == sha256_hex(canonical_bytes(envelope))
+        status_path = f"/workspaces/WS_TEST/audit/attestations/{queued_digest}"
+        assert first.get(status_path).json() == {"anchor": None}
+        assert second.get(status_path).status_code == 403
         assert second.post(anchor_path, json=envelope).status_code == 403
         assert first.post(anchor_path.replace("/versions/1", "/versions/2"), json=envelope).status_code == 422
         assert first.post(anchor_path, json={

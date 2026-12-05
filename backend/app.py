@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, SecretStr, TypeAdapter
 
 from audit.qdrant_integrity import inspect_index, manifest_count
 from audit.signed_integrity import AuditChallenge, IndexObservation, VerificationRequest, canonical_bytes, load_verifier_key, verify_attestation
+from backend.anchor_worker import register_anchor_worker
 from backend.audit_reports import register_audit_reports
 from backend.maintenance import ServiceCheck, collect_service_checks
 
@@ -609,7 +610,13 @@ def create_app() -> FastAPI:
     def audit_document_version(
         workspace_id: str, doc_id: str, version: int, request: AuditChallenge, user_id: str = Depends(require_user),
     ):
-        return verify_document_for_audit(workspace_id, doc_id, version, request, user_id)
+        envelope = verify_document_for_audit(workspace_id, doc_id, version, request, user_id)
+        digest = sha256_hex(canonical_bytes(envelope))
+        history.queue_anchor("attestation", digest, workspace_id, {
+            "workspace_id": workspace_id, "doc_id": doc_id, "version": version,
+            "auditor_id": user_id, "attestation_sha256": digest,
+        })
+        return {**envelope, "attestation_sha256": digest}
 
     def verify_document_for_audit(workspace_id, doc_id, version, request, user_id, *, active_index_only=False):
         if history is None:
@@ -685,6 +692,20 @@ def create_app() -> FastAPI:
             return {"attestation_sha256": digest, "tx_id": receipt["tx_id"]}
         except (httpx.HTTPError, ImportError, TypeError, ValueError, OSError) as exc:
             raise HTTPException(502, "Fabric did not confirm the audit anchor.") from exc
+
+    @app.get("/workspaces/{workspace_id}/audit/attestations/{digest}")
+    def get_attestation_anchor(workspace_id: str, digest: str, user_id: str = Depends(require_user)):
+        if history is None:
+            raise HTTPException(403, "Audit requires an authenticated account.")
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
+                require_document_role(gateway, workspace_id, user_id, "Auditor")
+            job = history.get_anchor_job("attestation", digest, workspace_id)
+            if not job or job["payload"].get("auditor_id") != user_id:
+                raise HTTPException(404, "Attestation not found.")
+            return {"anchor": job["receipt"]}
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Could not verify workspace access.") from exc
 
     @app.post("/workspaces/{workspace_id}/audit/verify-receipt")
     def verify_audit_receipt(workspace_id: str, request: AuditReceipt, user_id: str = Depends(require_user)):
@@ -1172,6 +1193,7 @@ def create_app() -> FastAPI:
         return {
             "status": "VERIFIED" if anchor["log_sha256"] == digest else "MISMATCH",
             "log_sha256": digest, "anchored_sha256": anchor["log_sha256"], "tx_id": anchor["tx_id"],
+            **({"anchored_by": anchor["anchored_by"]} if anchor.get("anchored_by") else {}),
         }
 
     @app.get("/workspaces/{workspace_id}/audit/queries/{query_id}")
@@ -1192,6 +1214,8 @@ def create_app() -> FastAPI:
                     anchor = {"status": "UNAVAILABLE", "log_sha256": digest}
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not verify the Auditor role in Fabric.") from exc
+        if anchor["status"] == "NOT_ANCHORED" and history.get_anchor_job("query", str(query_id), workspace_id):
+            anchor = {**anchor, "status": "PENDING"}
         return {**evidence, "fabric_anchor": anchor}
 
     @app.post("/workspaces/{workspace_id}/audit/queries/{query_id}/anchor")
@@ -1700,6 +1724,7 @@ def create_app() -> FastAPI:
                         receipt.json().get("tx_id") if receipt.headers.get("content-type", "").startswith("application/json") else None)
         return {"doc_id": doc_id, "workspace_id": workspace_id, "status": "REVOKED"}
 
+    register_anchor_worker(app, history, gateway_url, anchor_case_events, query_anchor_state)
     register_audit_reports(app, gateway_url, history, require_user, fetch_workspaces, fetch_version,
                            verify_document_for_audit, verify_case_history, query_anchor_state, record_activity)
     return app

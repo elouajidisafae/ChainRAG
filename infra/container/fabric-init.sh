@@ -27,6 +27,9 @@ if [[ ${1:-} == prepare ]]; then
     done
     touch "$state/assets-ready"
   fi
+  if [[ ! -d "$state/organizations/peerOrganizations/org1.example.com/users/User1@org1.example.com/msp" ]]; then
+    cryptogen extend --config=/chainrag/infra/container/cryptogen.yaml --input="$state/organizations"
+  fi
   exit 0
 fi
 
@@ -66,20 +69,29 @@ done
 orderer=(--orderer orderer.example.com:7050 --tls --cafile "$orderer_tls/ca.crt")
 for name in "${contracts[@]}"; do
   peer_env 1 7051
-  if peer lifecycle chaincode querycommitted --channelID "$channel" --name "$name" >/dev/null 2>&1; then
+  sequence=1
+  release=1
+  if [[ "$name" == audit_registry ]]; then sequence=2; release=2; fi
+  committed="$(peer lifecycle chaincode querycommitted --channelID "$channel" --name "$name" 2>/dev/null || true)"
+  if [[ "$name" == audit_registry && "$committed" == *"Version: 2,"* ]]; then continue; fi
+  if [[ "$committed" =~ Sequence:[[:space:]]+([0-9]+) ]] && (( BASH_REMATCH[1] >= sequence )); then
     continue
   fi
   package_id="$(cat "$state/$name.id")"
+  # A new channel starts at sequence 1. Existing audit registries upgrade to 2.
+  if [[ -z "$committed" && "$name" == audit_registry ]]; then
+    sequence=1
+  fi
   for org in 1 2; do
     if [[ "$org" == 1 ]]; then peer_env 1 7051; else peer_env 2 9051; fi
     if ! peer lifecycle chaincode queryinstalled | grep -Fq "$package_id"; then
       peer lifecycle chaincode install "$state/$name.tar.gz"
     fi
     retry peer lifecycle chaincode approveformyorg "${orderer[@]}" --channelID "$channel" \
-      --name "$name" --version 1 --sequence 1 --package-id "$package_id"
+      --name "$name" --version "$release" --sequence "$sequence" --package-id "$package_id"
   done
   peer_env 1 7051
-  peer lifecycle chaincode commit "${orderer[@]}" --channelID "$channel" --name "$name" --version 1 --sequence 1 \
+  peer lifecycle chaincode commit "${orderer[@]}" --channelID "$channel" --name "$name" --version "$release" --sequence "$sequence" \
     --peerAddresses peer0.org1.example.com:7051 --tlsRootCertFiles "$CORE_PEER_TLS_ROOTCERT_FILE" \
     --peerAddresses peer0.org2.example.com:9051 \
     --tlsRootCertFiles "$state/organizations/peerOrganizations/org2.example.com/peers/peer0.org2.example.com/tls/ca.crt"

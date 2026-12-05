@@ -1,15 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 
 type Anchor = {
-  status: 'NOT_ANCHORED' | 'VERIFIED' | 'MISMATCH' | 'UNAVAILABLE';
+  status: 'NOT_ANCHORED' | 'PENDING' | 'VERIFIED' | 'MISMATCH' | 'UNAVAILABLE';
   log_sha256: string;
   anchored_sha256?: string;
   tx_id?: string;
+  anchored_by?: string;
 };
 
 const anchorLabels = {
   NOT_ANCHORED: 'Not anchored',
+  PENDING: 'Anchor pending',
   VERIFIED: 'Matches Fabric anchor',
   MISMATCH: 'Does not match Fabric anchor',
   UNAVAILABLE: 'Fabric anchor unavailable',
@@ -32,24 +34,21 @@ export function QueryAuditLookup({ workspace }: { workspace: string }) {
   const base = `/api/workspaces/${encodeURIComponent(workspace)}/audit/queries`;
   const anchor = record?.fabric_anchor;
 
-  async function anchorLog() {
-    if (!record || !anchor || pending) return;
-    setPending(true);
-    setError('');
-    try {
-      const response = await fetch(`${base}/${encodeURIComponent(record.query_id)}/anchor`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ expected_sha256: anchor.log_sha256 }),
-      });
-      if (response.status === 409) throw new Error('The audit log changed. Find the query again before anchoring.');
-      if (!response.ok) throw new Error('Fabric did not confirm the query audit anchor.');
-      setRecord({ ...record, fabric_anchor: await response.json() });
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not anchor the query audit log.');
-    } finally {
-      setPending(false);
-    }
-  }
+  const activeId = record?.query_id;
+  const anchorStatus = anchor?.status;
+  useEffect(() => {
+    if (!activeId || (anchorStatus !== 'PENDING' && anchorStatus !== 'UNAVAILABLE')) return;
+    const controller = new AbortController();
+    const timer = window.setInterval(async () => {
+      try {
+        const response = await fetch(`${base}/${encodeURIComponent(activeId)}`, { signal: controller.signal });
+        if (response.ok && !controller.signal.aborted) setRecord(await response.json());
+      } catch {
+        // Keep the last observed status until the next check.
+      }
+    }, 5000);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [activeId, anchorStatus, base]);
 
   async function lookup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -88,12 +87,10 @@ export function QueryAuditLookup({ workspace }: { workspace: string }) {
           <div><dt>Fabric anchor</dt><dd>{anchorLabels[anchor.status]}</dd></div>
           <div><dt>Current log SHA-256</dt><dd><code>{anchor.log_sha256}</code></dd></div>
           {anchor.status === 'MISMATCH' && <div><dt>Anchored SHA-256</dt><dd><code>{anchor.anchored_sha256}</code></dd></div>}
+          {anchor.anchored_by && <div><dt>Anchored by</dt><dd>{anchor.anchored_by}</dd></div>}
           {anchor.tx_id && <div><dt>Fabric transaction ID</dt><dd><code>{anchor.tx_id}</code></dd></div>}
         </>}
       </dl>
-      {anchor?.status === 'NOT_ANCHORED' && <button className="outline-button" disabled={pending} onClick={anchorLog}>
-        Anchor query log in Fabric
-      </button>}
       <details className="audit-proof"><summary>Audit evidence JSON</summary><pre>{JSON.stringify(record, (key, value) => key === 'fabric_anchor' ? undefined : value, 2)}</pre></details>
     </div>}
   </section>;

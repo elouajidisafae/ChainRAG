@@ -72,7 +72,7 @@ Le format `chainrag-chunks-v1` associe chaque feuille au document, à la version
 
 **Avant la génération**, le backend et le pipeline contrôlent le périmètre. Le RAG cherche des candidats dans Qdrant, consulte les états Fabric et vérifie les preuves Merkle avec les manifestes de référence. Le contexte transmis est construit après ces contrôles. Les passages inéligibles sont écartés et la réponse peut être refusée si les sources disponibles sont insuffisantes.
 
-**Après la génération**, l’interface montre les citations, l’identifiant du document, la version et l’extrait. Le journal d’audit reçoit un **Query ID**, les références des chunks envoyés, celles des chunks cités et les empreintes du contexte et de la réponse. Pour les journaux compatibles, il contient également l’empreinte de feuille de chaque chunk. Le journal réside en base applicative. Un auditeur peut ancrer son SHA-256 canonique dans Fabric.
+**Après la génération**, l’interface montre les citations, l’identifiant du document, la version et l’extrait. Le journal d’audit reçoit un **Query ID**, les références des chunks envoyés, celles des chunks cités et les empreintes du contexte et de la réponse. Pour les journaux compatibles, il contient également l’empreinte de feuille de chaque chunk. Le journal réside en base applicative. Le backend met son SHA-256 canonique en file dès l’enregistrement du journal. L’auditeur vérifie ensuite sa concordance avec l’ancre Fabric.
 
 **Pendant l’audit**, ChainRAG compare le journal à l’ancre, vérifie que les citations correspondent à des éléments du contexte enregistré et recompute les chemins de Merkle à partir des empreintes de feuilles et des racines Fabric. Les citations sont un sous-ensemble possible des passages transmis. **Trois chunks transmis et une citation** constituent donc un cas valide.
 
@@ -96,7 +96,7 @@ Les rapports distinguent cinq familles de contrôles : **Document integrity**, *
 1. Le System Administrator crée un workspace RH et nomme son Workspace Manager. Le manager affecte un Document Manager et un End User. Conserver les références de transaction pour ces décisions.
 2. Le Document Manager dépose une politique précisant **25 jours de congés**. Relever le document, sa version, le CID, le SHA-256 et la racine Merkle. Observer `PENDING`, puis faire approuver le fichier avec le compte manager.
 3. L’End User pose une question sur les congés. Conserver le Query ID, la version affichée et les références des extraits. Montrer que la citation ouvre l’extrait correspondant.
-4. L’auditeur ancre le journal et produit un rapport **RAG traceability**. Vérifier le statut de l’ancre, les preuves des feuilles et la concordance des citations. Relever le CID du rapport, son empreinte et sa transaction.
+4. L’auditeur vérifie l’ancre automatique du journal et produit un rapport **RAG traceability**. Vérifier le statut de l’ancre, les preuves des feuilles et la concordance des citations. Relever le CID du rapport, son empreinte et sa transaction.
 5. Rouvrir le rapport, le télécharger, puis le soumettre à **Verify report**. Répéter avec une copie modifiée pour montrer le rejet.
 6. Déposer une politique corrigée à **30 jours**. Avant approbation, vérifier que la première version reste la source admissible. Après approbation, poser une nouvelle question et vérifier la version utilisée. L’ancienne version reste consultable à des fins d’audit.
 

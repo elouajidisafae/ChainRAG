@@ -160,6 +160,8 @@ def collect_workspace(gateway, history, workspace, auditor, checks, period, docu
             try:
                 anchor = query_anchor_state(gateway.get(f"/fabric/audit/queries/{query_id}/anchor"),
                                             workspace, query_id, sha256_hex(canonical_bytes(evidence)))
+                if anchor["status"] == "NOT_ANCHORED" and history.get_anchor_job("query", str(query_id), workspace):
+                    anchor = {**anchor, "status": "PENDING"}
                 fields = ("label", "doc_id", "version", "chunk_id")
                 chunks = evidence.get("chunks_sent_to_llm", [])
                 citations = evidence.get("cited_sources", [])

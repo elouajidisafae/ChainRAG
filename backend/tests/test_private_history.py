@@ -259,7 +259,10 @@ def test_private_history_on_postgresql(monkeypatch):
         assert journal.json()["query_id"] == query_id
         assert journal.json()["cited_sources"][0]["chunk_id"] == "chunk"
         assert "Private" not in journal.text and "Alice's question" not in journal.text
-        assert journal.json()["fabric_anchor"]["status"] == "NOT_ANCHORED"
+        assert journal.json()["fabric_anchor"]["status"] == "PENDING"
+        assert store.get_anchor_job("query", query_id, "WS_TEST")["payload"] == {
+            "log_sha256": journal.json()["fabric_anchor"]["log_sha256"],
+        }
         request = {"expected_sha256": journal.json()["fabric_anchor"]["log_sha256"]}
         assert first.post(f"{audit_path}/anchor", json=request).status_code == 403
         receipt = added_user.post(f"{audit_path}/anchor", json=request).json()

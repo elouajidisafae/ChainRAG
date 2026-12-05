@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { CorrectionAudit } from './CorrectionAudit';
@@ -52,7 +52,7 @@ export function DocumentAudit({ workspace, onBusy, embedded = false }: { workspa
   const [pending, setPending] = useState(false);
   const [envelope, setEnvelope] = useState<AuditEnvelope | null>(null);
   const [anchor, setAnchor] = useState<{ attestation_sha256: string; tx_id: string } | null>(null);
-  const [anchorError, setAnchorError] = useState('');
+  const [digest, setDigest] = useState('');
   const result = envelope?.attestation;
 
   function downloadReceipt() {
@@ -66,27 +66,25 @@ export function DocumentAudit({ workspace, onBusy, embedded = false }: { workspa
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  async function anchorAttestation() {
-    if (!envelope || pending) return;
-    setPending(true);
-    onBusy(true);
-    setAnchorError('');
-    try {
-      const { doc_id, version } = envelope.attestation;
-      const base = `/api/workspaces/${encodeURIComponent(workspace)}/audit/documents`;
-      const response = await fetch(`${base}/${encodeURIComponent(doc_id)}/versions/${version}/anchor`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(envelope),
-      });
-      if (response.status === 422) throw new Error('Run a fresh audit before anchoring the attestation.');
-      if (!response.ok) throw new Error('Fabric did not confirm the audit anchor.');
-      setAnchor(await response.json());
-    } catch (failure) {
-      setAnchorError(failure instanceof Error ? failure.message : 'Unable to anchor the attestation.');
-    } finally {
-      setPending(false);
-      onBusy(false);
+  useEffect(() => {
+    if (!digest || anchor) return;
+    const controller = new AbortController();
+    async function readAnchor() {
+      try {
+        const response = await fetch(`/api/workspaces/${encodeURIComponent(workspace)}/audit/attestations/${digest}`, {
+          signal: controller.signal,
+        });
+        if (!response.ok) return;
+        const result = await response.json();
+        if (!controller.signal.aborted && result.anchor) setAnchor(result.anchor);
+      } catch {
+        // The next poll checks the persisted job again.
+      }
     }
-  }
+    void readAnchor();
+    const timer = window.setInterval(readAnchor, 5000);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [anchor, digest, workspace]);
 
   async function audit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -97,7 +95,7 @@ export function DocumentAudit({ workspace, onBusy, embedded = false }: { workspa
     setError('');
     setEnvelope(null);
     setAnchor(null);
-    setAnchorError('');
+    setDigest('');
     try {
       const base = `/api/workspaces/${encodeURIComponent(workspace)}/audit/documents`;
       const response = await fetch(`${base}/${encodeURIComponent(docId.trim())}/versions/${encodeURIComponent(version)}`, {
@@ -105,7 +103,9 @@ export function DocumentAudit({ workspace, onBusy, embedded = false }: { workspa
         body: JSON.stringify({ nonce, filename: filename.trim() || null }),
       });
       if (!response.ok) throw new Error(auditError(response.status));
-      setEnvelope(await response.json());
+      const { attestation, signature, attestation_sha256 } = await response.json();
+      setEnvelope({ attestation, signature });
+      setDigest(attestation_sha256);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Unable to run the audit.');
     } finally {
@@ -152,8 +152,7 @@ export function DocumentAudit({ workspace, onBusy, embedded = false }: { workspa
           <div><dt>Fabric transaction ID</dt><dd><code>{anchor.tx_id}</code></dd></div>
         </dl>
         <button className="outline-button" onClick={downloadReceipt}>Download audit receipt</button>
-        </> : <button className="upload-submit" disabled={pending} onClick={anchorAttestation}>Anchor in Fabric</button>}
-        {anchorError && <p className="error" role="alert">{anchorError}</p>}
+        </> : <p className="source-meta" role="status">Anchor pending</p>}
         <details className="audit-proof"><summary>Signed JSON</summary><pre>{JSON.stringify(envelope, null, 2)}</pre></details>
       </section>}
       <QueryAuditLookup workspace={workspace} />

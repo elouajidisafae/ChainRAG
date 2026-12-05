@@ -149,6 +149,9 @@ def register_audit_reports(app, gateway_url, history, require_user, fetch_worksp
                     if any(recovered["report"].get(field) != value for field, value in binding.items()):
                         raise HTTPException(409, "This report ID belongs to a different audit request.")
                     return recovered
+                auto_anchor = os.environ.get("CHAINRAG_AUTO_ANCHOR") == "1"
+                if auto_anchor and history.get_anchor_job("report", report_id, ids[0]):
+                    raise HTTPException(409, "The report is awaiting its Fabric anchor. It will appear in Audit reports after confirmation.")
                 if request.document:
                     fetch_version(gateway, ids[0], request.document.doc_id, request.document.version)
                 deadline = monotonic() + 370
@@ -174,9 +177,19 @@ def register_audit_reports(app, gateway_url, history, require_user, fetch_worksp
                 }).raise_for_status().json()["cid"]
                 expected = dict(auditor_id=user_id, workspace_ids=ids, cid=cid, sha256=sha256_hex(raw),
                                 key_id=envelope["key_id"])
-                anchor = gateway.put(path, json=expected, headers={
-                    "Authorization": f"Bearer {token}",
-                }).raise_for_status().json()
+                if auto_anchor:
+                    history.queue_anchor("report", report_id, ids[0], expected)
+                    job = history.get_anchor_job("report", report_id, ids[0])
+                    if not job or job["payload"] != expected:
+                        raise HTTPException(409, "This report ID already has a pending anchor.")
+                try:
+                    anchor = gateway.put(path, json=expected, headers={
+                        "Authorization": f"Bearer {token}",
+                    }).raise_for_status().json()
+                except httpx.HTTPError as exc:
+                    if auto_anchor:
+                        raise HTTPException(503, "The signed report was stored. Its Fabric anchor is pending and will be retried automatically.") from exc
+                    raise
                 if (any(anchor.get(field) != value for field, value in expected.items())
                         or anchor.get("report_id") != report_id or not anchor.get("tx_id")):
                     raise ValueError("Unexpected Fabric report anchor.")

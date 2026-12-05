@@ -62,13 +62,18 @@ export function CorrectionCase({ workspace, queryId, manager, userId, preferredS
   const base = `/api/workspaces/${encodeURIComponent(workspace)}`;
   const url = `${base}/answer-reports/${encodeURIComponent(queryId)}`;
 
+  const waiting = Boolean(details?.events?.some(event => !event.fabric_tx_id))
+    || details?.correction_case.status === 'CLOSURE_PENDING';
+
   useEffect(() => {
     const controller = new AbortController();
-    fetch(url, { signal: controller.signal }).then(response => {
+    const load = () => fetch(url, { signal: controller.signal }).then(response => {
       if (!response.ok) throw new Error('Could not load the correction case.');
       return response.json();
     }).then(value => { if (!controller.signal.aborted) setDetails(value); })
       .catch(() => { if (!controller.signal.aborted) setError('Could not load the correction case.'); });
+    if (!pending) void load();
+    const timer = waiting && !pending ? window.setInterval(load, 5000) : undefined;
     if (manager) {
       fetch(`${base}/members`, { signal: controller.signal }).then(response => response.ok ? response.json() : null)
         .then(directory => {
@@ -77,15 +82,14 @@ export function CorrectionCase({ workspace, queryId, manager, userId, preferredS
               member.status === 'ACTIVE' && member.role === 'Document Manager').map((member: { user_id: string }) => member.user_id));
         }).catch(() => {});
     }
-    return () => controller.abort();
-  }, [url, base, manager, revision]);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [url, base, manager, revision, waiting, pending]);
 
   const state = details?.correction_case;
   const preferredIndex = details?.sources?.findIndex(entry => entry.doc_id === preferredSource?.doc_id
     && entry.version === preferredSource?.version) ?? -1;
   const sourceIndex = chosenSource ?? String(Math.max(0, preferredIndex));
   const source = details?.sources?.[Number(sourceIndex)];
-  const waiting = details?.events?.some(event => !event.fabric_tx_id);
   const isOwner = manager && Boolean(state?.owner) && state?.owner === userId;
   const closed = details?.review_status === 'RESOLVED' || state?.status === 'RESOLVED';
   const canRequestCorrection = isOwner && state?.status === 'OWNED';
@@ -99,8 +103,7 @@ export function CorrectionCase({ workspace, queryId, manager, userId, preferredS
     setPending(true);
     onBusy(true);
     try {
-      const retry = action === 'RETRY';
-      const response = await fetch(retry ? `${url}/retry-anchor` : url, retry ? { method: 'POST' } : {
+      const response = await fetch(url, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, ...payload }),
       });
@@ -109,7 +112,7 @@ export function CorrectionCase({ workspace, queryId, manager, userId, preferredS
       if (result.correction_case) {
         setDetails(previous => previous && { ...previous, correction_case: result.correction_case, can_take_ownership: false });
       }
-      if (!result.anchor_confirmed) setError('The change was saved. Its Fabric anchor is pending.');
+
       setNote('');
       if (action === 'CLOSE_NO_ISSUE') {
         setClosingReport(false);
@@ -229,7 +232,6 @@ export function CorrectionCase({ workspace, queryId, manager, userId, preferredS
           {event.fabric_tx_id ? <div className="case-event-reference"><span className="table-status table-status-approved">Anchored in Fabric</span>
             <code>{event.fabric_tx_id}</code></div> : <span className="table-status table-status-pending">Pending anchor</span>}
         </li>)}</ol>
-        {manager && waiting && <button className="outline-button" disabled={pending} onClick={() => void update('RETRY')}>Retry Fabric anchor</button>}
       </section>}
     </>}
   </WorkspaceDialog>;

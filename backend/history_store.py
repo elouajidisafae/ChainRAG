@@ -8,6 +8,8 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from audit.signed_integrity import canonical_bytes
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS document_uploads (
     workspace_id text NOT NULL,
@@ -50,6 +52,18 @@ CREATE TABLE IF NOT EXISTS rag_query_audit (
     workspace_id text NOT NULL,
     evidence jsonb NOT NULL
 );
+CREATE TABLE IF NOT EXISTS audit_anchor_jobs (
+    kind text NOT NULL,
+    ref text NOT NULL,
+    workspace_id text NOT NULL,
+    payload jsonb NOT NULL,
+    attempts integer NOT NULL DEFAULT 0,
+    next_attempt_at timestamptz NOT NULL DEFAULT now(),
+    receipt jsonb,
+    PRIMARY KEY (kind, ref)
+);
+CREATE INDEX IF NOT EXISTS audit_anchor_jobs_ready ON audit_anchor_jobs (next_attempt_at)
+    WHERE receipt IS NULL;
 CREATE TABLE IF NOT EXISTS answer_reports (
     query_id uuid PRIMARY KEY REFERENCES rag_query_audit(query_id),
     workspace_id text NOT NULL,
@@ -121,6 +135,13 @@ class HistoryStore:
         with self.connect() as db:
             db.execute("SELECT pg_advisory_xact_lock(493872604)")
             db.execute(SCHEMA)
+            db.execute("""
+                INSERT INTO audit_anchor_jobs (kind, ref, workspace_id, payload)
+                SELECT 'case', e.event_id::text, r.workspace_id, jsonb_build_object('query_id', r.query_id)
+                FROM correction_case_events e JOIN answer_reports r USING (query_id)
+                WHERE e.fabric_tx_id IS NULL
+                ON CONFLICT (kind, ref) DO NOTHING
+            """)
 
     def save_upload(self, workspace_id: str, doc_id: str, version: str, filename: str, scan_verdict: str):
         with self.connect() as db:
@@ -292,10 +313,70 @@ class HistoryStore:
             """, (user_id, workspace_id, conversation_id)).fetchall()
 
     @staticmethod
+    def _queue_anchor(db, kind, ref, workspace_id, payload):
+        db.execute("""
+            INSERT INTO audit_anchor_jobs (kind, ref, workspace_id, payload)
+            VALUES (%s, %s, %s, %s) ON CONFLICT (kind, ref) DO NOTHING
+        """, (kind, ref, workspace_id, Jsonb(payload)))
+
+    def queue_anchor(self, kind, ref, workspace_id, payload):
+        with self.connect() as db:
+            self._queue_anchor(db, kind, ref, workspace_id, payload)
+
+    def queue_existing_query_anchors(self):
+        with self.connect() as db:
+            rows = db.execute("""
+                SELECT audit.query_id, audit.workspace_id, audit.evidence FROM rag_query_audit audit
+                WHERE audit.evidence->>'status' = 'ANSWERED' AND NOT EXISTS (
+                    SELECT 1 FROM audit_anchor_jobs job WHERE job.kind = 'query' AND job.ref = audit.query_id::text
+                )
+            """).fetchall()
+            for row in rows:
+                self._queue_anchor(db, "query", str(row["query_id"]), row["workspace_id"],
+                                   self._query_anchor_payload(row["evidence"]))
+            return len(rows)
+
+    @staticmethod
+    def _query_anchor_payload(evidence):
+        return {"log_sha256": hashlib.sha256(canonical_bytes(evidence)).hexdigest()}
+
+    def get_anchor_job(self, kind, ref, workspace_id):
+        with self.connect() as db:
+            return db.execute("""
+                SELECT payload, receipt FROM audit_anchor_jobs WHERE kind = %s AND ref = %s AND workspace_id = %s
+            """, (kind, ref, workspace_id)).fetchone()
+
+    def claim_anchor_job(self):
+        with self.connect() as db:
+            return db.execute("""
+                WITH ready AS (
+                    SELECT kind, ref FROM audit_anchor_jobs
+                    WHERE receipt IS NULL AND next_attempt_at <= now()
+                    ORDER BY next_attempt_at, ref LIMIT 1 FOR UPDATE SKIP LOCKED
+                )
+                UPDATE audit_anchor_jobs job SET attempts = attempts + 1,
+                    next_attempt_at = now() + interval '5 minutes'
+                FROM ready WHERE job.kind = ready.kind AND job.ref = ready.ref
+                RETURNING job.*
+            """).fetchone()
+
+    def finish_anchor_job(self, job, receipt):
+        with self.connect() as db:
+            db.execute("""
+                UPDATE audit_anchor_jobs
+                SET receipt = %s, next_attempt_at = now() + make_interval(secs => %s)
+                WHERE kind = %s AND ref = %s AND attempts = %s AND receipt IS NULL
+            """, (Jsonb(receipt) if receipt is not None else None,
+                  min(300, 2 ** min(job["attempts"], 9)), job["kind"], job["ref"], job["attempts"]))
+
+    @staticmethod
     def _insert_query_audit(db, workspace_id: str, evidence: dict):
         db.execute("""
             INSERT INTO rag_query_audit (query_id, workspace_id, evidence) VALUES (%s, %s, %s)
         """, (evidence["query_id"], workspace_id, Jsonb(evidence)))
+        if evidence.get("status") == "ANSWERED":
+            HistoryStore._queue_anchor(db, "query", str(evidence["query_id"]), workspace_id,
+                                       HistoryStore._query_anchor_payload(evidence))
 
     def save_query_audit(self, workspace_id: str, evidence: dict):
         with self.connect() as db:
@@ -394,6 +475,7 @@ class HistoryStore:
                 INSERT INTO correction_case_events (event_id, query_id, revision, evidence)
                 VALUES (%s, %s, %s, %s)
             """, (evidence["event_id"], query_id, revision + 1, Jsonb(evidence)))
+            self._queue_anchor(db, "case", evidence["event_id"], workspace_id, {"query_id": str(query_id)})
             return True
 
     def confirm_case_anchor(self, query_id, event_id, tx_id, closure=False):

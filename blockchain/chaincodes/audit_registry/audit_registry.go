@@ -20,6 +20,7 @@ type QueryAnchor struct {
 	WorkspaceID string `json:"workspace_id"`
 	LogSHA256   string `json:"log_sha256"`
 	TxID        string `json:"tx_id"`
+	AnchoredBy  string `json:"anchored_by,omitempty"`
 }
 
 type AuditRegistry struct {
@@ -127,6 +128,26 @@ func (s *AuditRegistry) AnchorQueryLog(ctx contractapi.TransactionContextInterfa
 	if err := requireAuditor(ctx, workspaceID, auditorID); err != nil {
 		return nil, err
 	}
+	return s.anchorQueryLog(ctx, queryID, workspaceID, digest, auditorID)
+}
+
+func (s *AuditRegistry) AnchorApplicationQueryLog(ctx contractapi.TransactionContextInterface, queryID, workspaceID, digest string) (*QueryAnchor, error) {
+	msp, err := ctx.GetClientIdentity().GetMSPID()
+	cert, certErr := ctx.GetClientIdentity().GetX509Certificate()
+	if err != nil || msp != "Org1MSP" || certErr != nil || cert == nil ||
+		cert.Subject.CommonName != "User1@org1.example.com" {
+		return nil, fmt.Errorf("dedicated query anchor identity required")
+	}
+	var workspace struct {
+		IsActive bool `json:"is_active"`
+	}
+	if err := lookup(ctx, "workspace_governance", &workspace, "GetWorkspace", workspaceID); err != nil || !workspace.IsActive {
+		return nil, fmt.Errorf("active workspace required")
+	}
+	return s.anchorQueryLog(ctx, queryID, workspaceID, digest, "chainrag-query-anchor")
+}
+
+func (s *AuditRegistry) anchorQueryLog(ctx contractapi.TransactionContextInterface, queryID, workspaceID, digest, actor string) (*QueryAnchor, error) {
 	if !digestPattern.MatchString(digest) {
 		return nil, fmt.Errorf("invalid query log SHA-256")
 	}
@@ -140,7 +161,7 @@ func (s *AuditRegistry) AnchorQueryLog(ctx contractapi.TransactionContextInterfa
 		}
 		return previous, nil
 	}
-	anchor := &QueryAnchor{QueryID: queryID, WorkspaceID: workspaceID, LogSHA256: digest, TxID: ctx.GetStub().GetTxID()}
+	anchor := &QueryAnchor{QueryID: queryID, WorkspaceID: workspaceID, LogSHA256: digest, TxID: ctx.GetStub().GetTxID(), AnchoredBy: actor}
 	data, err := json.Marshal(anchor)
 	if err != nil {
 		return nil, err

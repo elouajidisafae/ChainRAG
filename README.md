@@ -39,7 +39,15 @@ Le mot de passe par défaut de chaque compte est **`adminadmin123`**.
 3. Avec `document_manager`, dépose un fichier TXT sans données sensibles dans **Documents → New upload**. Son statut devient **Pending review**.
 4. Avec `workspace_manager`, ouvre **Review**, vérifie le document et approuve-le. La version passe à **Approved** et devient utilisable par le chat.
 5. Avec `end_user`, pose une question à laquelle le document permet de répondre. Inspecte **Sources** pour voir l’extrait, la version et les preuves, puis copie le **Query ID** dans **Answer details**.
-6. Avec `auditor`, ouvre **Audit → Evidence tools** pour retrouver et ancrer le journal du Query ID. Lance ensuite **Run audit** pour le workspace. Dans le rapport, vérifie le **CID IPFS**, le **SHA-256** et la transaction **Fabric**. Télécharge le rapport signé, puis importe-le dans **Verify report**.
+6. Avec `auditor`, ouvre **Audit → Evidence tools** pour retrouver le journal du Query ID et vérifier son ancrage automatique. Attends **Matches Fabric anchor** si le statut est **Anchor pending**. Lance ensuite **Run audit** pour le workspace. Dans le rapport, vérifie le **CID IPFS**, le **SHA-256** et la transaction **Fabric**. Télécharge le rapport signé, puis importe-le dans **Verify report**.
+
+### Rattraper les anciens journaux de réponse
+
+Les nouvelles réponses journalisées sont mises en file automatiquement. Sur une installation existante, cette commande ajoute les anciens journaux de réponses à la file. Le système réutilise les ancres déjà confirmées et soumet les autres avec la date réelle de la nouvelle transaction.
+
+```bash
+docker compose exec -T backend python -m backend.backfill_query_anchors
+```
 
 ## Arrêt et diagnostic
 
