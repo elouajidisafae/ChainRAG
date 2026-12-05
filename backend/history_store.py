@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS answer_reports (
     reason text NOT NULL,
     reported_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE answer_reports ADD COLUMN IF NOT EXISTS shared_context jsonb;
 ALTER TABLE answer_reports ADD COLUMN IF NOT EXISTS review_status text NOT NULL DEFAULT 'OPEN';
 ALTER TABLE answer_reports ADD COLUMN IF NOT EXISTS review_note text NOT NULL DEFAULT '';
 ALTER TABLE answer_reports ADD COLUMN IF NOT EXISTS reviewed_at timestamptz;
@@ -300,7 +301,7 @@ class HistoryStore:
         with self.connect() as db:
             self._insert_query_audit(db, workspace_id, evidence)
 
-    def report_answer(self, workspace_id: str, user_id: str, query_id: UUID, reason: str) -> str:
+    def report_answer(self, workspace_id: str, user_id: str, query_id: UUID, reason: str, share_context: bool = False) -> str:
         with self.connect() as db:
             eligible = db.execute("""
                 SELECT 1 FROM rag_query_audit WHERE query_id = %s AND workspace_id = %s
@@ -308,10 +309,31 @@ class HistoryStore:
             """, (query_id, workspace_id, user_id)).fetchone()
             if not eligible:
                 return "missing"
+            context = None
+            if share_context:
+                turn = db.execute("""
+                    SELECT t.question, t.response
+                    FROM conversation_turns t JOIN conversations c ON c.id = t.conversation_id
+                    WHERE c.workspace_id = %s AND c.owner_user_id = %s
+                      AND t.response->>'query_id' = %s AND t.response->>'status' = 'ANSWERED'
+                    LIMIT 1
+                """, (workspace_id, user_id, str(query_id))).fetchone()
+                if turn is None:
+                    return "context_unavailable"
+                response = turn["response"]
+                context = {
+                    "question": turn["question"][:500],
+                    "answer": response["answer"][:1500],
+                    "sources": [{
+                        "label": source["label"], "doc_id": source["doc_id"], "version": source["version"],
+                        "chunk_id": source["chunk_id"], "page": source.get("page"),
+                        "excerpt": source.get("excerpt", "")[:350],
+                    } for source in response.get("sources", [])],
+                }
             row = db.execute("""
-                INSERT INTO answer_reports (query_id, workspace_id, reason) VALUES (%s, %s, %s)
+                INSERT INTO answer_reports (query_id, workspace_id, reason, shared_context) VALUES (%s, %s, %s, %s)
                 ON CONFLICT (query_id) DO NOTHING RETURNING query_id
-            """, (query_id, workspace_id, reason)).fetchone()
+            """, (query_id, workspace_id, reason, Jsonb(context) if context is not None else None)).fetchone()
             return "reported" if row else "already_reported"
 
     def list_answer_reports(self, workspace_id: str, doc_id: str | None, version: str | None) -> list[dict]:
@@ -330,7 +352,9 @@ class HistoryStore:
         with self.connect() as db:
             row = db.execute("""
                 SELECT r.query_id, r.correction_case, r.case_revision, r.review_status,
-                    q.evidence->'cited_sources' AS sources
+                    r.reason, r.reported_at, r.shared_context,
+                    q.evidence->'cited_sources' AS sources,
+                    q.evidence->'chunks_sent_to_llm' AS used_chunks
                 FROM answer_reports r JOIN rag_query_audit q USING (query_id, workspace_id)
                 WHERE r.workspace_id = %s AND r.query_id = %s
             """, (workspace_id, query_id)).fetchone()

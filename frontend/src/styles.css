@@ -546,3 +546,10 @@ h1, h2, h3, p { margin: 0; }
   .audit-report-content { padding-inline: 10px; }
   .workspace-layout .main:has(.audit-tabs) > .topbar { flex-wrap: wrap; }
 }
+
+.answer-report-form .report-share-option { display: flex; align-items: flex-start; gap: 8px; }
+.report-share-option input { accent-color: var(--accent); }
+.report-document-group, .report-case-context { display: grid; gap: 10px; margin-block: 14px; }
+.report-document-group h4 { margin-block: 10px 6px; }
+.report-case-context blockquote { margin: 8px 0 0; padding-inline-start: 10px; border-inline-start: 2px solid var(--accent); }
+.report-case-context p { overflow-wrap: anywhere; }

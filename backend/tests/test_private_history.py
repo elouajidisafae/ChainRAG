@@ -321,6 +321,9 @@ def test_private_history_on_postgresql(monkeypatch):
             {"label": "S1", "doc_id": "DOC_HISTORY", "version": 1, "chunk_id": "chunk"},
         ]
         assert "Private" not in reports.text and "Follow-up" not in reports.text and alice not in reports.text
+        assert added_user.get(f"{reports_endpoint}/{recent_query}").json()["shared_context"] is None
+        assert first.post(report_endpoint, json={**reason, "share_context": True}).json() == {"status": "already_reported"}
+        assert added_user.get(f"{reports_endpoint}/{recent_query}").json()["shared_context"] is None
 
         admin_access = "/admin/workspaces/WS_MANAGED/access"
         change = {"user_id": auditor, "role": "Auditor", "active": True, "reason": "AUDIT_MANDATE"}

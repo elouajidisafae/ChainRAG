@@ -601,7 +601,7 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
                       </details>}
                       {turn.answer?.report_status && <p className="source-meta">Report status: {caseStatusLabels[turn.answer.report_status] ?? turn.answer.report_status}</p>}
                       {turn.answer?.status === 'ANSWERED' && turn.answer.query_id &&
-                        <ReportAnswer key={turn.answer.query_id} workspace={workspace} queryId={turn.answer.query_id} reported={turn.answer.reported}
+                        <ReportAnswer key={turn.answer.query_id} workspace={workspace} queryId={turn.answer.query_id} question={turn.question} answer={turn.answer.answer} sources={turn.answer.sources} reported={turn.answer.reported}
                           onReported={() => setConversations(previous => previous.map(chat => chat.id !== activeChatId ? chat : {
                             ...chat, turns: chat.turns.map(item => item.id !== turn.id || !item.answer ? item : {
                               ...item, answer: { ...item.answer, reported: true, report_status: item.answer.report_status ?? 'OPEN' },

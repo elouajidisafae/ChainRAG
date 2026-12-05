@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, ClipboardList } from 'lucide-react';
+import { reportReasons } from './reportReasons';
 import { WorkspaceDialog } from './WorkspaceDialog';
 
 type CaseState = {
@@ -11,7 +12,11 @@ type CaseDetails = {
   review_status?: string;
   can_take_ownership?: boolean;
   correction_case: CaseState;
-  sources?: { doc_id: string; version: number }[];
+  reason?: string;
+  reported_at?: string;
+  shared_context?: { question: string; answer: string } | null;
+  sources?: { label?: string; doc_id: string; version: number; chunk_id?: string; name?: string | null;
+    status_at_answer?: string | null; current_status?: string | null; page?: number | null; excerpt?: string | null }[];
   events?: { evidence: { event_id: string; action: string; actor_id: string; occurred_at: string }; fabric_tx_id: string | null }[];
 };
 
@@ -36,13 +41,14 @@ const eventLabels: Record<string, string> = {
   CLOSE_REVOKED: 'Closed as source revoked',
 };
 
-export function CorrectionCase({ workspace, queryId, manager, userId, onBusy, onClose, onChanged }: {
+export function CorrectionCase({ workspace, queryId, manager, userId, preferredSource, onBusy, onClose, onChanged }: {
   workspace: string; queryId: string; manager: boolean; userId?: string | null;
+  preferredSource?: { doc_id: string; version: number };
   onBusy: (busy: boolean) => void; onClose: () => void; onChanged: () => void;
 }) {
   const [details, setDetails] = useState<CaseDetails>();
   const [assignees, setAssignees] = useState<string[]>([]);
-  const [sourceIndex, setSourceIndex] = useState('0');
+  const [chosenSource, setChosenSource] = useState<string>();
   const [assignee, setAssignee] = useState('');
   const [note, setNote] = useState('');
   const [version, setVersion] = useState('');
@@ -72,6 +78,9 @@ export function CorrectionCase({ workspace, queryId, manager, userId, onBusy, on
   }, [url, base, manager, revision]);
 
   const state = details?.correction_case;
+  const preferredIndex = details?.sources?.findIndex(entry => entry.doc_id === preferredSource?.doc_id
+    && entry.version === preferredSource?.version) ?? -1;
+  const sourceIndex = chosenSource ?? String(Math.max(0, preferredIndex));
   const source = details?.sources?.[Number(sourceIndex)];
   const waiting = details?.events?.some(event => !event.fabric_tx_id);
   const isOwner = manager && Boolean(state?.owner) && state?.owner === userId;
@@ -125,6 +134,23 @@ export function CorrectionCase({ workspace, queryId, manager, userId, onBusy, on
         {state.reviewer_id && <div><dt>Reviewed by</dt><dd>{state.reviewer_id}</dd></div>}
         {state.proof_query_id && <div className="case-document"><dt>Verification query</dt><dd><code>{state.proof_query_id}</code></dd></div>}
       </dl>
+      {manager && <section className="report-case-context" aria-label="Report context">
+        <div className="version-heading"><h4>Reported answer</h4>
+          {details?.reported_at && <span className="source-meta">{new Date(details.reported_at).toLocaleString('en-GB')}</span>}</div>
+        {details?.reason && <p className="source-meta">{reportReasons[details.reason] ?? details.reason}</p>}
+        {details?.shared_context ? <div className="case-note">
+          <p><strong>Question excerpt</strong></p><p>{details.shared_context.question}</p>
+          <p><strong>Answer excerpt</strong></p><p>{details.shared_context.answer}</p>
+        </div> : <p className="source-meta">Response preview unavailable.</p>}
+        <h4>Cited sources</h4>
+        {details?.sources?.length ? details.sources.map((entry, index) => <div className="case-note" key={index}>
+          <strong>{entry.label ? `${entry.label} · ` : ''}{entry.name ?? entry.doc_id} · Version {entry.version}
+            {entry.page != null ? ` · Page ${entry.page}` : ''}</strong>
+          <p className="source-meta"><code>{entry.doc_id}</code></p>
+          <p>At answer time: {entry.status_at_answer ?? 'Unavailable'} · In Fabric now: {entry.current_status ?? 'Unavailable'}</p>
+          {entry.excerpt && <blockquote>{entry.excerpt}</blockquote>}
+        </div>) : <p className="source-meta">No source identified.</p>}
+      </section>}
       {state.request_note && <div className="case-note"><h4>Correction instructions</h4><p>{state.request_note}</p></div>}
       {state.closure_note && <div className="case-note"><h4>Closure note</h4><p>{state.closure_note}</p></div>}
       {awaitingCorrection && state.rejected_version && <p className="source-meta">
@@ -144,8 +170,8 @@ export function CorrectionCase({ workspace, queryId, manager, userId, onBusy, on
         if (source) void update('REQUEST_CORRECTION', { doc_id: source.doc_id, version: source.version, assignee, note });
       }}>
         <h4>Assign the correction</h4>
-        <label>Cited version<select className="workspace-select" value={sourceIndex} disabled={pending} onChange={event => setSourceIndex(event.target.value)}>
-          {details?.sources?.map((entry, index) => <option key={index} value={index}>{entry.doc_id} · Version {entry.version}</option>)}
+        <label>Cited version<select className="workspace-select" value={sourceIndex} disabled={pending} onChange={event => setChosenSource(event.target.value)}>
+          {details?.sources?.map((entry, index) => <option key={index} value={index}>{entry.name ?? entry.doc_id} · Version {entry.version}</option>)}
         </select></label>
         <label>Document Manager<select required className="workspace-select" value={assignee} disabled={pending} onChange={event => setAssignee(event.target.value)}>
           <option value="">Select an assignee</option>{assignees.map(user => <option key={user}>{user}</option>)}

@@ -212,6 +212,7 @@ class ReportReviewRequest(BaseModel):
 
 
 class AnswerReportRequest(BaseModel):
+    share_context: bool = Field(default=False, strict=True)
     reason: Literal["incorrect_answer", "irrelevant_source", "outdated_information", "other"]
 
 
@@ -1224,9 +1225,11 @@ def create_app() -> FastAPI:
         if history is None:
             raise HTTPException(403, "Reporting requires an authenticated account.")
         check_chat_access(workspace_id, user_id)
-        outcome = history.report_answer(workspace_id, user_id, query_id, request.reason)
+        outcome = history.report_answer(workspace_id, user_id, query_id, request.reason, request.share_context)
         if outcome == "missing":
             raise HTTPException(404, "No eligible answer was found.")
+        if outcome == "context_unavailable":
+            raise HTTPException(409, "The answer preview is unavailable. You can submit the report without sharing it.")
         if outcome == "reported":
             record_activity(user_id, workspace_id, "answer_reported", str(query_id), outcome)
         return {"status": outcome}
@@ -1244,8 +1247,12 @@ def create_app() -> FastAPI:
                 rows = project_approved_cases(gateway, workspace_id, history.list_answer_reports(workspace_id, doc_id, version))
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not verify workspace access.") from exc
+        metadata = history.workspace_uploads(workspace_id)
         return [
-            {**row, "sources": [
+            {**row, "document_names": {
+                source["doc_id"]: item["filename"] for source in row["sources"] or []
+                if (item := metadata.get((source["doc_id"], str(source["version"])))) and item.get("filename")
+            }, "sources": [
                 {key: source[key] for key in ("label", "doc_id", "version", "chunk_id")}
                 for source in (row["sources"] or [])
             ]}
@@ -1383,6 +1390,27 @@ def create_app() -> FastAPI:
                 if role == "Document Manager":
                     state = row["correction_case"]
                     return {"query_id": query_id, "correction_case": {k: v for k, v in state.items() if k != "closure_note"}}
+                metadata = history.workspace_uploads(workspace_id)
+                context = row.get("shared_context")
+                def source_key(source):
+                    return tuple(source.get(field) for field in ("label", "doc_id", "version", "chunk_id"))
+                historical = {source_key(item): item.get("document_status") for item in row.pop("used_chunks", None) or []}
+                previews = {source_key(item): item for item in (context or {}).get("sources", [])}
+                row["shared_context"] = {key: context[key] for key in ("question", "answer")} if context else None
+                sources = []
+                current = {}
+                for item in row["sources"] or []:
+                    key = (item["doc_id"], str(item["version"]))
+                    if key not in current:
+                        try:
+                            current[key] = fetch_version(gateway, workspace_id, item["doc_id"], int(item["version"])).get("status")
+                        except (HTTPException, httpx.HTTPError, ValueError):
+                            current[key] = None
+                    preview = previews.get(source_key(item), {})
+                    sources.append({**item, "name": metadata.get(key, {}).get("filename"),
+                                    "status_at_answer": historical.get(source_key(item)), "current_status": current[key],
+                                    "page": preview.get("page"), "excerpt": preview.get("excerpt")})
+                row["sources"] = sources
                 owner = row["correction_case"].get("owner")
                 return {**row, "can_take_ownership": (
                     not owner or (owner != user_id and case_role(gateway, workspace_id, owner) != "Workspace Manager")
