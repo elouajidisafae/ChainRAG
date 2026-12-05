@@ -494,19 +494,21 @@ class HistoryStore:
         with self.connect() as db:
             return db.execute("""
                 WITH cited AS (
-                    SELECT DISTINCT r.workspace_id, r.query_id, r.reported_at, r.review_status,
+                    SELECT DISTINCT r.workspace_id, r.query_id, r.reported_at,
+                        r.review_status <> 'RESOLVED'
+                            AND COALESCE(r.correction_case->>'status', '') NOT IN ('CORRECTED', 'RESOLVED') AS unresolved,
                         source->>'doc_id' AS doc_id, source->>'version' AS version
                     FROM answer_reports r JOIN rag_query_audit q USING (query_id, workspace_id)
                     CROSS JOIN LATERAL jsonb_array_elements(COALESCE(q.evidence->'cited_sources', '[]')) source
                     WHERE r.reported_at >= now() - interval '7 days' AND r.workspace_id = COALESCE(%s, r.workspace_id)
                 )
                 SELECT workspace_id, doc_id, version, count(*) AS report_count,
-                    count(*) FILTER (WHERE review_status <> 'RESOLVED') AS unresolved_count,
-                    min(reported_at) FILTER (WHERE review_status <> 'RESOLVED') AS oldest_unresolved,
-                    min(reported_at) FILTER (WHERE review_status <> 'RESOLVED') < now() - interval '48 hours' AS escalated
+                    count(*) FILTER (WHERE unresolved) AS unresolved_count,
+                    min(reported_at) FILTER (WHERE unresolved) AS oldest_unresolved,
+                    min(reported_at) FILTER (WHERE unresolved) < now() - interval '48 hours' AS escalated
                 FROM cited WHERE doc_id IS NOT NULL AND version IS NOT NULL
                 GROUP BY workspace_id, doc_id, version
-                HAVING count(*) >= 3 AND bool_or(review_status <> 'RESOLVED')
+                HAVING count(*) >= 3 AND bool_or(unresolved)
                 ORDER BY unresolved_count DESC, workspace_id, doc_id, version
             """, (workspace_id,)).fetchall()
 

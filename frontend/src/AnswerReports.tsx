@@ -106,7 +106,8 @@ function groupReports(reports: AnswerReport[]) {
 }
 
 function unresolved(report: AnswerReport) {
-  return report.review_status !== 'RESOLVED';
+  return report.review_status !== 'RESOLVED'
+    && !['CORRECTED', 'RESOLVED'].includes(report.correction_case?.status ?? '');
 }
 
 export function AnswerReports({ workspace, userId, documentsRevision, onBusy }: { workspace: string; userId?: string | null; documentsRevision: number; onBusy: (busy: boolean) => void }) {
@@ -189,7 +190,7 @@ export function AnswerReports({ workspace, userId, documentsRevision, onBusy }: 
                 <tbody>{[...entries.values()].map(report => <tr key={report.query_id}>
                   <td>{new Date(report.reported_at).toLocaleString('en-GB')}</td><td>{reasons[report.reason] ?? report.reason}</td>
                   <td><code>{report.query_id}</code></td>
-                  <td><span className={`table-status table-status-${!unresolved(report) || report.correction_case?.status === 'CORRECTED' ? 'approved' : 'pending'}`}>
+                  <td><span className={`table-status table-status-${!unresolved(report) ? 'approved' : 'pending'}`}>
                     {caseStatusLabels[report.correction_case?.status ?? ''] ?? statusLabels[report.review_status]}</span></td>
                   <td><button className="outline-button" onClick={() => setSelected({
                     queryId: report.query_id,

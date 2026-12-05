@@ -394,6 +394,9 @@ def test_private_history_on_postgresql(monkeypatch):
         updated_answer = first.get(detail).json()["turns"][1]["answer"]
         assert updated_answer["report_status"] == "CORRECTED" and updated_answer["status"] == "SOURCE_UNAVAILABLE"
         assert updated_answer["sources"] == [] and "correction_case" not in updated_answer
+        corrected_alert, = added_user.get(alerts_path).json()
+        assert corrected_alert["report_count"] == 3 and corrected_alert["unresolved_count"] == 2
+        assert administrator.get("/admin/report-alerts").json() == []
         manifest = fabric.get("http://fabric.test/fabric/documents/DOC_HISTORY").json()
         proof = {
             "query_id": proof_id, "status": "ANSWERED",
