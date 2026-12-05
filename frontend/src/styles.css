@@ -651,3 +651,10 @@ h1, h2, h3, p { margin: 0; }
 .overview-chart-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12px; }
 .overview-chart-list strong { overflow-wrap: anywhere; }
 .overview-chart-list span { flex: none; color: var(--muted); }
+
+.simulation-link-label {
+  position: absolute; z-index: 1; transform: translate(-50%, -50%); pointer-events: none;
+  max-width: 25%; padding: 3px 6px; border: 1px solid var(--flow-color); border-radius: 5px;
+  background: var(--surface); color: var(--flow-color); text-align: center;
+  font-size: clamp(9px, 1.2vw, 12px); font-weight: 650; line-height: 1.15;
+}
