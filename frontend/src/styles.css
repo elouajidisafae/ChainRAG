@@ -592,15 +592,36 @@ h1, h2, h3, p { margin: 0; }
 
 .simulation-player { width: 100%; border: 1px solid var(--line); border-radius: 13px; overflow: hidden; background: var(--sidebar); }
 .simulation-stage { padding: clamp(16px, 4vw, 30px); background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--accent) 17%, var(--surface)), var(--surface) 75%); }
-.simulation-stage h4 { margin: 0 0 15px; text-align: center; font-size: clamp(17px, 3vw, 25px); }
-.simulation-flow { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: center; max-width: 680px; margin: auto; }
-.simulation-flow > div { display: grid; place-items: center; align-content: center; gap: 9px; min-height: 94px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: center; font-size: 13px; animation: simulation-appear .4s ease-out both; }
-.simulation-flow > div:last-child { border-color: var(--accent); animation-delay: .2s; }
-.simulation-flow svg { color: var(--accent); }
-.simulation-transition { animation: simulation-appear .4s ease-out .1s both; }
+.simulation-scene-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.simulation-scene-header h4 { margin: 0; font-size: clamp(17px, 3vw, 25px); }
+.simulation-scene-header > span { display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; border: 1px solid currentColor; border-radius: 7px; color: var(--accent); font-size: 12px; }
+.simulation-scene-header > .demo-failure { color: light-dark(#9e3522, #ff9d87); }
+.simulation-network {
+  --flow-color: var(--accent);
+  position: relative; isolation: isolate; height: clamp(260px, 34vw, 365px); margin: 14px 0 8px;
+  border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+  background: radial-gradient(circle, color-mix(in srgb, var(--muted) 28%, transparent) 1px, transparent 1px) 0 0 / 17px 17px, var(--sidebar);
+}
+.simulation-problem { --flow-color: light-dark(#9e3522, #ff9d87); }
+.simulation-connections { position: absolute; width: 100%; height: 100%; inset: 0; color: var(--flow-color); }
+.simulation-link, .simulation-live-link, .simulation-arrow { fill: none; vector-effect: non-scaling-stroke; }
+.simulation-link { stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 3 7; }
+.simulation-live-link { stroke: var(--flow-color); stroke-width: 2.5; }
+.simulation-arrow { stroke: transparent; }
+.simulation-packet { fill: var(--flow-color); filter: drop-shadow(0 0 4px var(--flow-color)); }
+.simulation-node {
+  position: absolute; top: var(--node-y); left: var(--node-x); transform: translate(-50%, -50%);
+  width: min(21%, 132px); min-height: 65px; padding: 7px 3px; display: grid; align-content: center; justify-items: center; gap: 5px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--muted);
+  text-align: center; overflow-wrap: anywhere; font-size: clamp(9px, 1.5vw, 13px);
+}
+.simulation-node-active { border-color: var(--flow-color); color: var(--flow-color); box-shadow: 0 0 18px color-mix(in srgb, var(--flow-color) 24%, transparent); }
+.simulation-stage .simulation-caption { min-height: 3em; color: var(--muted); }
+.simulation-chapters { display: flex; flex-wrap: wrap; gap: 5px; list-style: none; margin: 0; padding: 0 10px 10px; }
+.simulation-chapters .outline-button { font-size: 11px; padding: 5px 7px; }
+.simulation-chapters [aria-current="step"] { border-color: var(--accent); color: var(--accent); }
 .simulation-controls { display: flex; align-items: center; gap: 12px; padding: 10px; border-top: 1px solid var(--line); }
 .simulation-controls label { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; }
 .simulation-controls input { width: 100%; min-width: 0; accent-color: var(--accent); }
 .simulation-controls span { white-space: nowrap; color: var(--muted); font-size: 12px; }
-@keyframes simulation-appear { from { opacity: .25; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
-@media (prefers-reduced-motion: reduce) { .simulation-flow > div, .simulation-transition { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .simulation-packet { display: none; } }

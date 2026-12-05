@@ -1,58 +1,153 @@
-import { useEffect, useState } from 'react';
-import { ArrowRight, Database, FileCheck, FileText, GitBranch, LockKeyhole, MessageSquare, Pause, Play, RotateCcw, Search, ShieldCheck } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
+import type { CSSProperties } from 'react';
+import {
+  Binary, Bot, Braces, CircleCheck, Database, FileCheck, FileText,
+  Fingerprint, GitBranch, HardDrive, LockKeyhole, MessageSquare, Pause, Play,
+  RotateCcw, ScanLine, Search, ShieldCheck, UserRound, Workflow,
+} from 'lucide-react';
 
-const lessons = [
-  [
-    [Search, 'Find a relevant chunk', 'Question about paid leave', 'Qdrant retrieves Chunk 1'],
-    [LockKeyhole, 'Check access and status', 'End User · HR Training', 'Version 1 is approved'],
-    [GitBranch, 'Verify the chunk', 'Chunk 1 + Merkle proof', 'Registered root matches'],
-    [MessageSquare, 'Generate the answer', 'Verified chunk', '25 days of paid leave [S1]'],
-    [Database, 'Anchor the query log', 'Query evidence hash', 'Example Fabric anchor'],
-  ],
-  [
-    [FileText, 'Split into four chunks', 'leave_policy.txt', 'Chunks 1, 2, 3 and 4'],
-    [GitBranch, 'Build the tree', 'Four leaf hashes', 'Two parents → one Merkle root'],
-    [ShieldCheck, 'Check the original text', '25 days + original proof siblings', 'Reference root matches'],
-    [GitBranch, 'Alter the text', '50 days + same proof siblings', 'Root differs · Chunk excluded'],
-  ],
-  [
-    [FileText, 'Submit the document', 'Document Manager uploads V1', 'Pending review'],
-    [FileCheck, 'Approve the version', 'Workspace Manager approves V1', 'Approved · Available to chat'],
-    [LockKeyhole, 'Revoke and replay', 'V1 is revoked in Fabric', 'Source excluded from the answer'],
-    [Database, 'Verify the earlier trace', 'Auditor reads the query evidence', 'Earlier Fabric anchor still matches'],
-  ],
-  [
-    [FileText, 'Open a signed report', 'Original result · Finding', 'Read the payload and signature'],
-    [ShieldCheck, 'Verify the original', 'Ed25519 public key + report hash', 'Signature and reference hash match'],
-    [FileText, 'Change the report result', 'Finding → Passed', 'Original signature retained'],
-    [LockKeyhole, 'Verify the modified copy', 'Changed payload + original signature', 'Verification fails'],
-  ],
-] as const;
+type Node = { label: string; icon: typeof FileText; x: number; y: number };
+type Link = readonly [from: number, to: number];
+type Scene = {
+  title: string;
+  detail: string;
+  payload: string;
+  flow: Link[];
+  focus?: number[];
+  problem?: boolean;
+};
+
+const node = (label: string, icon: typeof FileText, x: number, y: number): Node => ({ label, icon, x, y });
+
+const ragNodes = [
+  node('End User', UserRound, 12.5, 25), node('ChainRAG', Workflow, 37.5, 25),
+  node('Qdrant', Search, 62.5, 25), node('Ollama', Bot, 87.5, 25),
+  node('Query evidence', Braces, 12.5, 75), node('Fabric ledger', Database, 37.5, 75),
+  node('Merkle checker', Fingerprint, 62.5, 75), node('Cited answer', MessageSquare, 87.5, 75),
+];
+
+const documentNodes = [
+  node('Document Manager', UserRound, 12.5, 25), node('ChainRAG backend', Workflow, 37.5, 25),
+  node('RAG preparation', ScanLine, 62.5, 25), node('IPFS storage', HardDrive, 87.5, 25),
+  node('Workspace Manager', UserRound, 12.5, 75), node('Fabric registry', Database, 37.5, 75),
+  node('Qdrant index', Binary, 62.5, 75), node('Auditor', ShieldCheck, 87.5, 75),
+];
+
+const merkleNodes = [
+  node('Chunk 1', FileText, 12.5, 15), node('Chunk 2', FileText, 37.5, 15),
+  node('Chunk 3', FileText, 62.5, 15), node('Chunk 4', FileText, 87.5, 15),
+  node('Parent A', GitBranch, 25, 50), node('Parent B', GitBranch, 75, 50),
+  node('Merkle root', Fingerprint, 50, 85),
+];
+
+const reportNodes = [
+  node('Signed report', FileText, 12.5, 25), node('Report JSON', Braces, 37.5, 25),
+  node('Ed25519 checker', LockKeyhole, 62.5, 25), node('Signature result', FileCheck, 87.5, 25),
+  node('Reference anchor', Database, 12.5, 75), node('SHA-256 checker', Fingerprint, 37.5, 75),
+  node('Hash comparison', Search, 62.5, 75), node('Audit result', ShieldCheck, 87.5, 75),
+];
+
+const lessons: { nodes: Node[]; scenes: Scene[] }[] = [
+  { nodes: ragNodes, scenes: [
+    { title: 'Receive the question', payload: 'How many days of paid leave?', detail: 'The End User sends a question in the HR Training workspace.', flow: [[0, 1]] },
+    { title: 'Check workspace access', payload: 'Workspace membership', detail: 'ChainRAG checks the End User permission in Fabric before using workspace sources.', flow: [[1, 5]] },
+    { title: 'Find candidate chunks', payload: 'Vector search → Chunk 1', detail: 'ChainRAG searches Qdrant for relevant text in the selected workspace.', flow: [[1, 2], [2, 1]] },
+    { title: 'Load the approved manifest', payload: 'Status · version · registered root', detail: 'Fabric supplies the approved version and its Merkle root for comparison.', flow: [[1, 5], [5, 6]] },
+    { title: 'Verify the retrieved chunk', payload: 'Chunk 1 + proof siblings', detail: 'The checker reconstructs the root from the retrieved chunk and its proof. A match authorizes the chunk for generation.', flow: [[2, 6]], focus: [5] },
+    { title: 'Generate with verified context', payload: 'Verified Chunk 1', detail: 'Ollama receives the verified context. The answer cites the chunk as [S1].', flow: [[6, 3], [3, 7]] },
+    { title: 'Return the answer', payload: '25 days of paid leave [S1]', detail: 'The user can open the citation to identify the source version and exact excerpt.', flow: [[3, 7]] },
+    { title: 'Anchor the query evidence', payload: 'SHA-256 of the query log', detail: 'The application queues an automatic Fabric anchor for the answered query. The digest can be compared during an audit.', flow: [[4, 5]], focus: [7] },
+  ] },
+  { nodes: merkleNodes, scenes: [
+    { title: 'Create four leaf hashes', payload: 'Document ID · version · index · text', detail: 'Each leaf commits to its place in version 1 and the exact text of its chunk.', flow: [], focus: [0, 1, 2, 3] },
+    { title: 'Hash sibling pairs', payload: 'Two parent hashes', detail: 'Chunks 1 and 2 form one parent. Chunks 3 and 4 form the other.', flow: [[0, 4], [1, 4], [2, 5], [3, 5]] },
+    { title: 'Compute the reference root', payload: 'Tree digest + chunk count', detail: 'ChainRAG commits the combined digest and the number of chunks in the registered root.', flow: [[4, 6], [5, 6]] },
+    { title: 'Prove that Chunk 1 belongs', payload: '25 days · Root matches', detail: 'Chunk 2 and Parent B supply the proof siblings. The checker reconstructs the original root.', flow: [[0, 4], [1, 4], [4, 6], [5, 6]] },
+    { title: 'Detect a changed chunk', payload: '50 days · Root mismatch', detail: 'Changing Chunk 1 changes its leaf, Parent A and the final root. The unchanged proof siblings cannot make the altered text pass.', flow: [[0, 4], [4, 6]], problem: true },
+  ] },
+  { nodes: documentNodes, scenes: [
+    { title: 'Upload a new document', payload: 'leave_policy.txt · Version 1', detail: 'The Document Manager submits the file. The backend checks the workspace role before accepting the upload.', flow: [[0, 1]] },
+    { title: 'Prepare the document for RAG', payload: 'Scan verdict · 4 chunks · Merkle root', detail: 'The preparation pipeline scans and extracts the document, splits it into chunks and computes the file hash and Merkle manifest.', flow: [[1, 2], [2, 1]] },
+    { title: 'Store and check the file', payload: 'IPFS CID + matching SHA-256', detail: 'ChainRAG stores the original file in IPFS, reads it back and confirms that its hash matches the received file.', flow: [[1, 3], [3, 1]] },
+    { title: 'Register the version', payload: 'CID · SHA-256 · Merkle root · Pending', detail: 'The backend registers the prepared manifest in Fabric. The version is now visible in the review queue.', flow: [[1, 5]], focus: [2, 3] },
+    { title: 'Review the pending version', payload: 'Independent approval', detail: 'The Workspace Manager reviews the pending version. The reviewer must differ from the author.', flow: [[4, 1], [5, 4]] },
+    { title: 'Rebuild and compare the manifest', payload: 'Original bytes + registered manifest', detail: 'The backend rereads IPFS, prepares the chunks again and checks the file hash, Merkle root and chunk count against Fabric.', flow: [[3, 1], [5, 1], [1, 2]] },
+    { title: 'Index verified chunks', payload: 'Embeddings · chunks · proofs', detail: 'The RAG indexer writes the reviewed chunks to Qdrant and the backend checks the stored chunks against the Fabric manifest.', flow: [[2, 6], [5, 6]] },
+    { title: 'Activate after indexing', payload: 'Approved · Eligible for chat', detail: 'Once Qdrant confirms the indexed chunks, Fabric records the approval. Chat checks this status before using the version.', flow: [[6, 1], [1, 5]] },
+    { title: 'Revoke and check again', payload: 'Revoked · Source excluded', detail: 'The manager revokes the version. Even if Qdrant still finds a chunk, the Fabric status prevents its use in a new answer.', flow: [[4, 5], [5, 1]], focus: [6], problem: true },
+    { title: 'Review the audit evidence', payload: 'Version history + recorded hashes', detail: 'The auditor can verify the registered file and manifest and consult the recorded decisions and query evidence.', flow: [[7, 5], [5, 7]], focus: [3] },
+  ] },
+  { nodes: reportNodes, scenes: [
+    { title: 'Open the signed report', payload: 'Original outcome · Finding', detail: 'The demonstration loads the sample report and its original signature.', flow: [[0, 1]] },
+    { title: 'Verify the signature', payload: 'Payload + public verification key', detail: 'The Ed25519 checker verifies that the signature matches the report payload.', flow: [[1, 2], [2, 3]] },
+    { title: 'Compare the anchored hash', payload: 'Computed SHA-256 = reference SHA-256', detail: 'The hash of the original payload matches the local reference representing the Fabric anchor.', flow: [[1, 5], [4, 5], [5, 6], [6, 7]] },
+    { title: 'Change the finding', payload: 'Finding → Passed', detail: 'The simulated edit changes the report payload while preserving the original signature and reference hash.', flow: [[0, 1]], problem: true },
+    { title: 'Detect the modification', payload: 'Invalid signature · Hash mismatch', detail: 'The modified report fails signature verification and its hash differs from the original reference.', flow: [[1, 2], [2, 3], [1, 5], [5, 6], [6, 7]], problem: true },
+  ] },
+];
+
+const point = ({ x, y }: Node) => ({ x: x * 8, y: y * 3 });
+function connector(source: Node, destination: Node) {
+  const start = point(source);
+  const end = point(destination);
+  const bend = Math.abs(start.y - end.y) < 1 ? (start.x < end.x ? -23 : 23) : 0;
+  return `M ${start.x} ${start.y} Q ${(start.x + end.x) / 2} ${(start.y + end.y) / 2 + bend} ${end.x} ${end.y}`;
+}
 
 export function SimulationPlayer({ lesson }: { lesson: number }) {
-  const scenes = lessons[lesson];
+  const { nodes, scenes } = lessons[lesson];
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
   const complete = index === scenes.length - 1;
-  const [Icon, title, input, output] = scenes[index];
+  const scene = scenes[index];
+  const markerId = useId();
+  const active = new Set([...(scene.focus ?? []), ...scene.flow.flat()]);
+  const links = new Map<string, Link>();
+  for (const item of scenes) {
+    for (const [from, to] of item.flow) links.set([from, to].sort().join('-'), [from, to]);
+  }
 
   useEffect(() => {
     if (!playing || complete) return;
     const timer = window.setTimeout(() => {
       setIndex(index + 1);
       if (index + 1 === scenes.length - 1) setPlaying(false);
-    }, 3000);
+    }, 4600);
     return () => window.clearTimeout(timer);
   }, [playing, complete, index, scenes.length]);
 
   return <section className="simulation-player" aria-label="Animated walkthrough">
-    <div className="simulation-stage" key={index}>
-      <h4>{title}</h4>
-      <div className="simulation-flow">
-        <div><FileText size={23} /><span>{input}</span></div>
-        <span className="simulation-transition"><ArrowRight size={22} /></span>
-        <div><Icon size={25} /><span>{output}</span></div>
+    <div className="simulation-stage">
+      <header className="simulation-scene-header">
+        <h4>{scene.title}</h4>
+        <span className={scene.problem ? 'demo-failure' : ''}>{scene.problem ? <LockKeyhole size={15} /> : <CircleCheck size={15} />}{scene.payload}</span>
+      </header>
+      <div className={`simulation-network ${scene.problem ? 'simulation-problem' : ''}`} aria-label="Component flow">
+        <svg key={index + '-' + playing} className="simulation-connections" viewBox="0 0 800 300" preserveAspectRatio="none" aria-hidden="true">
+          <defs><marker id={markerId} viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="currentColor" /></marker></defs>
+          {[...links].map(([key, [from, to]]) => <path key={key} className="simulation-link" d={connector(nodes[from], nodes[to])} />)}
+          {scene.flow.map(([from, to], order) => {
+            const path = connector(nodes[from], nodes[to]);
+            const a = point(nodes[from]);
+            const b = point(nodes[to]);
+            const bend = Math.abs(a.y - b.y) < 1 ? (a.x < b.x ? -23 : 23) : 0;
+            const middle = `M ${a.x} ${a.y} Q ${(3 * a.x + b.x) / 4} ${(3 * a.y + b.y) / 4 + bend / 2} ${(a.x + b.x) / 2} ${(a.y + b.y) / 2 + bend / 2}`;
+            return <g key={`${index}-${from}-${to}`}>
+              <path className="simulation-live-link" d={path} />
+              <path className="simulation-arrow" d={middle} markerEnd={`url(#${markerId})`} />
+              {playing && <circle className="simulation-packet" r="5">
+                <animateMotion path={path} begin={`${order * .15}s`} dur={`${2.2 + order * .12}s`} repeatCount="indefinite" />
+              </circle>}
+            </g>;
+          })}
+        </svg>
+        {nodes.map(({ label, icon: Icon, x, y }, position) =>
+          <div key={label} className={`simulation-node ${active.has(position) ? 'simulation-node-active' : ''}`}
+            style={{ '--node-x': `${x}%`, '--node-y': `${y}%` } as CSSProperties}>
+            <Icon size={23} aria-hidden="true" /><span>{label}</span>
+          </div>)}
       </div>
+      <p className="simulation-caption" aria-live="polite">{scene.detail}</p>
     </div>
     <div className="simulation-controls">
       <button type="button" className="outline-button" onClick={() => {
@@ -62,9 +157,13 @@ export function SimulationPlayer({ lesson }: { lesson: number }) {
         {playing ? 'Pause' : complete ? 'Replay' : 'Play'}
       </button>
       <label>Scene <input type="range" min={1} max={scenes.length} value={index + 1}
-        aria-valuetext={(index + 1) + ' of ' + scenes.length + ': ' + title}
+        aria-valuetext={(index + 1) + ' of ' + scenes.length + ': ' + scene.title}
         onChange={event => { setPlaying(false); setIndex(Number(event.target.value) - 1); }} /></label>
       <span>{index + 1} of {scenes.length}</span>
     </div>
+    <ol className="simulation-chapters" aria-label="Jump to a scene">{scenes.map((item, position) => <li key={item.title}>
+      <button type="button" className="outline-button" aria-current={position === index ? 'step' : undefined}
+        onClick={() => { setPlaying(false); setIndex(position); }}>{item.title}</button>
+    </li>)}</ol>
   </section>;
 }
