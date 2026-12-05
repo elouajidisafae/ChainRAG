@@ -132,4 +132,19 @@ func TestRegisterDocumentWithMerkle(t *testing.T) {
 	if current := read("verify-revoked", "GetDocument", "DOC"); current.Status != "REVOKED" || current.Version != "2" || current.ValidationComment != "REVOKED: expired" {
 		t.Fatalf("revocation inattendue : %+v", current)
 	}
+	invoke("replacement-stage", "StageDocumentVersion", "DOC", "5", "sha256-v5", "cid-v5", "author", root, "chainrag-chunks-v1", "3")
+	if current := read("replacement-before-approval", "GetDocument", "DOC"); current.Version != "2" || current.Status != "REVOKED" {
+		t.Fatalf("staging a replacement must preserve revocation: %+v", current)
+	}
+	if pending := read("replacement-pending", "GetDocumentVersion", "DOC", "5"); pending.Status != "PENDING" {
+		t.Fatalf("replacement must await review: %+v", pending)
+	}
+	invoke("replacement-activate", "ActivateDocumentVersion", "DOC", "5", "manager", "replacement approved")
+	if current := read("replacement-approved", "GetDocument", "DOC"); current.Version != "5" || current.Status != "APPROVED" {
+		t.Fatalf("replacement was not activated: %+v", current)
+	}
+	if previous := read("replacement-archive", "GetDocumentVersion", "DOC", "2"); previous.Status != "REVOKED" || previous.ValidationComment != "REVOKED: expired" {
+		t.Fatalf("activating a replacement must preserve revocation evidence: %+v", previous)
+	}
+
 }

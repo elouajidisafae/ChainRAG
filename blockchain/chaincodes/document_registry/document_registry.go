@@ -205,7 +205,9 @@ func (s *SmartContract) ActivateDocumentVersion(ctx contractapi.TransactionConte
 	if err != nil {
 		return err
 	}
-	active.Status = "SUPERSEDED"
+	if active.Status == "APPROVED" {
+		active.Status = "SUPERSEDED"
+	}
 	pending.Status = "APPROVED"
 	pending.ValidatorID = validatorID
 	pending.ValidationComment = comment
@@ -278,9 +280,9 @@ func versionKey(ctx contractapi.TransactionContextInterface, docID, version stri
 func checkNewVersion(active *Document, version string) error {
 	current, currentErr := strconv.ParseUint(active.Version, 10, 53)
 	next, nextErr := strconv.ParseUint(version, 10, 53)
-	if active.Status != "APPROVED" || active.MerkleRoot == "" || currentErr != nil || nextErr != nil ||
+	if (active.Status != "APPROVED" && active.Status != "REVOKED") || active.MerkleRoot == "" || currentErr != nil || nextErr != nil ||
 		strconv.FormatUint(next, 10) != version || next <= current {
-		return fmt.Errorf("la nouvelle version doit etre superieure a une version approuvee avec manifeste Merkle")
+		return fmt.Errorf("la nouvelle version doit etre superieure a une version approuvee ou revoquee avec manifeste Merkle")
 	}
 	return nil
 }

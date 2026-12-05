@@ -186,7 +186,7 @@ function VersionHistory({ endpoint, document, revision, workspace, canUploadVers
         setRefresh((value) => value + 1);
         onChanged();
       }} />}
-    {canUploadVersion && (uploadOpen || (versions?.some((version) => version.is_current && version.status === 'APPROVED' && version.merkle_root && /^\d+$/.test(version.version)) &&
+    {canUploadVersion && (uploadOpen || (versions?.some((version) => version.is_current && ['APPROVED', 'REVOKED'].includes(version.status) && version.merkle_root && /^\d+$/.test(version.version)) &&
       !versions.some((version) => version.status === 'PENDING'))) && (
       <div className="version-upload">
         <button type="button" className="outline-button" disabled={uploading} onClick={() => setUploadOpen(!uploadOpen)}>

@@ -900,7 +900,7 @@ def create_app() -> FastAPI:
                 if pending_only:
                     staged = []
                     for current in records:
-                        if current.get("workspace_id") != workspace_id or current.get("status") != "APPROVED":
+                        if current.get("workspace_id") != workspace_id or current.get("status") not in {"APPROVED", "REVOKED"}:
                             continue
                         doc_id = quote(current["doc_id"], safe="")
                         versions = gateway.get(f"/fabric/documents/{doc_id}/versions").raise_for_status().json()
@@ -971,8 +971,8 @@ def create_app() -> FastAPI:
                 version = 1
                 if existing_doc_id is not None:
                     current = fetch_document(gateway, workspace_id, doc_id)
-                    if current.get("status") != "APPROVED" or current.get("merkle_format") != FORMAT or not str(current.get("version")).isdecimal():
-                        raise HTTPException(409, "A current approved version with a Merkle manifest is required.")
+                    if current.get("status") not in {"APPROVED", "REVOKED"} or current.get("merkle_format") != FORMAT or not str(current.get("version")).isdecimal():
+                        raise HTTPException(409, "A current approved or revoked version with a Merkle manifest is required.")
                     entries = gateway.get(f"/fabric/documents/{quote(doc_id, safe='')}/versions").raise_for_status().json()
                     if any(entry["document"]["status"] == "PENDING" for entry in entries):
                         raise HTTPException(409, "This document already has a pending version.")

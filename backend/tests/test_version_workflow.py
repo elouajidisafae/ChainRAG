@@ -14,8 +14,8 @@ FABRIC_DOC = "/fabric/documents/DOC_TEST"
 REVISION = b"Full-time employees receive 30 days of paid leave per year."
 
 
-@pytest.mark.parametrize("reject_first", [False, True])
-def test_stage_and_activate_version_through_backend(monkeypatch, reject_first):
+@pytest.mark.parametrize("initial_status,reject_first", [("APPROVED", False), ("APPROVED", True), ("REVOKED", False)])
+def test_stage_and_activate_version_through_backend(monkeypatch, initial_status, reject_first):
     monkeypatch.setenv("CHAINRAG_DEMO_EMBEDDINGS", "1")
     monkeypatch.setenv("QDRANT_PATH", "")
     monkeypatch.setenv("QDRANT_URL", "")
@@ -25,7 +25,7 @@ def test_stage_and_activate_version_through_backend(monkeypatch, reject_first):
     reviewer_app = create_app()
 
     current = {
-        "doc_id": "DOC_TEST", "workspace_id": "WS_TEST", "version": "1", "status": "APPROVED",
+        "doc_id": "DOC_TEST", "workspace_id": "WS_TEST", "version": "1", "status": initial_status,
         "created_at": "2026-11-26T12:00:00Z", "merkle_format": FORMAT, "author_id": "uploader",
     }
     pending = None
@@ -81,7 +81,7 @@ def test_stage_and_activate_version_through_backend(monkeypatch, reject_first):
         assert reviewer.post(f"{DOC}/versions", files=files).status_code == 403
         staged = uploader.post(f"{DOC}/versions", files=files)
         assert staged.status_code == 201 and staged.json()["version"] == 2
-        assert current["version"] == "1" and current["status"] == "APPROVED"
+        assert current["version"] == "1" and current["status"] == initial_status
         assert uploader.post(f"{DOC}/versions", files=files).status_code == 409
         assert uploader.get(WS, params={"pending_only": "true"}).status_code == 403
         queue = reviewer.get(WS, params={"pending_only": "true"}).json()
@@ -96,7 +96,7 @@ def test_stage_and_activate_version_through_backend(monkeypatch, reject_first):
             assert reviewer.post(f"{DOC}/versions/2/reject", json={"comment": " "}).status_code == 422
             result = reviewer.post(f"{DOC}/versions/2/reject", json=reason)
             assert result.status_code == 200 and result.json()["status"] == "REJECTED"
-            assert current["version"] == "1" and current["status"] == "APPROVED"
+            assert current["version"] == "1" and current["status"] == initial_status
             assert reviewer.get(WS, params={"pending_only": "true"}).json() == []
             assert reviewer.post(f"{DOC}/versions/2/approve", json=approval).status_code == 409
             next_upload = uploader.post(f"{DOC}/versions", files=files)

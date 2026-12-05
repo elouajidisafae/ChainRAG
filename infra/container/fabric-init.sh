@@ -71,10 +71,13 @@ for name in "${contracts[@]}"; do
   peer_env 1 7051
   sequence=1
   release=1
-  if [[ "$name" == audit_registry ]]; then release=3; fi
+  case "$name" in
+    audit_registry) release=3 ;;
+    document_registry) release=2 ;;
+  esac
   committed="$(peer lifecycle chaincode querycommitted --channelID "$channel" --name "$name" 2>/dev/null || true)"
   if [[ "$committed" =~ Sequence:[[:space:]]+([0-9]+) ]]; then
-    if [[ "$name" != audit_registry || "$committed" == *"Version: $release,"* ]]; then
+    if [[ "$name" == workspace_governance || "$committed" == *"Version: $release,"* ]]; then
       continue
     fi
     sequence=$((BASH_REMATCH[1] + 1))
