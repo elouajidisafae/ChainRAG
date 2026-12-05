@@ -29,12 +29,15 @@ type Source = {
   verification?: { document_status: 'APPROVED'; merkle_root: string; fabric_state_sha256: string } | null;
 };
 
+type ReportResolution = { outcome: "NO_ISSUE_FOUND"; note: string };
+
 type Answer = {
   status: 'ANSWERED' | 'NO_CONTEXT' | 'UNSUPPORTED' | 'SOURCE_UNAVAILABLE';
   conversation_id?: string | null;
   query_id?: string | null;
   reported?: boolean;
   report_status?: string | null;
+  report_resolution?: ReportResolution;
   answer: string;
   sources: Source[];
 };
@@ -261,14 +264,16 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
       try {
         const response = await fetch(statusPath, { signal: controller.signal });
         if (!response.ok || controller.signal.aborted) return;
-        const updates: { query_id: string; report_status: string }[] = await response.json();
+        const updates: { query_id: string; report_status: string; report_resolution?: ReportResolution }[] = await response.json();
         if (controller.signal.aborted) return;
-        const statuses = new Map(updates.map(item => [item.query_id, item.report_status]));
+        const statuses = new Map(updates.map(item => [item.query_id, item]));
         setConversations(previous => previous.map(chat => chat.id !== activeChatId ? chat : {
           ...chat, turns: chat.turns.map(turn => {
-            const status = statuses.get(turn.answer?.query_id ?? '');
-            if (!status || !turn.answer || turn.answer.report_status === status) return turn;
-            return { ...turn, answer: { ...turn.answer, reported: true, report_status: status } };
+            const update = statuses.get(turn.answer?.query_id ?? '');
+            if (!update || !turn.answer || (turn.answer.report_status === update.report_status
+              && turn.answer.report_resolution?.note === update.report_resolution?.note)) return turn;
+            return { ...turn, answer: { ...turn.answer, reported: true,
+              report_status: update.report_status, report_resolution: update.report_resolution } };
           }),
         }));
       } catch {
@@ -598,6 +603,10 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
                         onClick={() => { setQuestion(turn.question); composer.current?.focus(); }}>Ask again</button>}
                       {turn.answer?.query_id && <details className="answer-details">
                         <summary>Answer details</summary><p className="source-meta">Query ID <code>{turn.answer.query_id}</code></p>
+                        {turn.answer.report_resolution?.outcome === 'NO_ISSUE_FOUND' && <div className="case-note">
+                          <h4>Report reviewed · No issue found</h4>
+                          <p>{turn.answer.report_resolution.note}</p>
+                        </div>}
                       </details>}
                       {turn.answer?.report_status && <p className="source-meta">Report status: {caseStatusLabels[turn.answer.report_status] ?? turn.answer.report_status}</p>}
                       {turn.answer?.status === 'ANSWERED' && turn.answer.query_id &&

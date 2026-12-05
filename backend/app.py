@@ -203,7 +203,7 @@ class WorkspaceAssignmentRequest(MembershipChangeRequest):
 
 
 class ReportReviewRequest(BaseModel):
-    action: Literal["TAKE_OWNERSHIP", "REQUEST_CORRECTION", "LINK_VERSION", "CLOSE_UPDATED", "CLOSE_REVOKED"]
+    action: Literal["TAKE_OWNERSHIP", "REQUEST_CORRECTION", "LINK_VERSION", "CLOSE_UPDATED", "CLOSE_REVOKED", "CLOSE_NO_ISSUE"]
     note: str = Field(default="", max_length=1000)
     doc_id: str = Field(default="", max_length=128)
     version: int | None = Field(default=None, gt=0, lt=2**53)
@@ -817,6 +817,8 @@ def create_app() -> FastAPI:
             case = row.pop("correction_case", None) or {}
             if row.get("report_status") != "RESOLVED" and case.get("status"):
                 row["report_status"] = case["status"]
+            if row.get("report_status") == "RESOLVED" and case.get("closure") == "NO_ISSUE_FOUND":
+                row["report_resolution"] = {"outcome": "NO_ISSUE_FOUND", "note": case["closure_note"]}
 
     @app.get("/workspaces/{workspace_id}/conversations/{conversation_id}/report-statuses")
     def conversation_report_statuses(workspace_id: str, conversation_id: UUID, user_id: str = Depends(require_user)):
@@ -859,6 +861,7 @@ def create_app() -> FastAPI:
                     "sources": [],
                     "query_id": answer.get("query_id"),
                     "report_status": answer.get("report_status"),
+                    **({"report_resolution": answer["report_resolution"]} if "report_resolution" in answer else {}),
                 }
         return conversation
 
@@ -1523,6 +1526,12 @@ def create_app() -> FastAPI:
                     state.update(status="CORRECTION_REQUESTED", doc_id=request.doc_id, source_version=request.version,
                                  assignee=request.assignee, request_note=note)
                     state.pop("corrected_version", None)
+                elif action == "CLOSE_NO_ISSUE":
+                    if state.get("status") != "OWNED":
+                        raise HTTPException(409, "No issue found is available for an owned report before requesting a correction.")
+                    if not note:
+                        raise HTTPException(422, "Enter the review decision to share with the reporter.")
+                    state.update(status="CLOSURE_PENDING", closure="NO_ISSUE_FOUND", closure_note=note)
                 elif action == "CLOSE_UPDATED" and state.get("status") in {"VERSION_LINKED", "CORRECTED"}:
                     if request.proof_query_id is None or not note:
                         raise HTTPException(422, "Add a verified query and a closure note.")

@@ -5,7 +5,7 @@ import { WorkspaceDialog } from './WorkspaceDialog';
 
 type CaseState = {
   status?: string; owner?: string; assignee?: string; doc_id?: string; source_version?: number;
-  corrected_version?: number; reviewer_id?: string | null; rejected_version?: number; request_note?: string; closure_note?: string; proof_query_id?: string;
+  corrected_version?: number; reviewer_id?: string | null; rejected_version?: number; request_note?: string; closure?: string; closure_note?: string; proof_query_id?: string;
 };
 type CaseDetails = {
   query_id: string;
@@ -39,6 +39,7 @@ const eventLabels: Record<string, string> = {
   VERSION_REJECTED: 'Linked version rejected',
   CLOSE_UPDATED: 'Closed as source updated',
   CLOSE_REVOKED: 'Closed as source revoked',
+  CLOSE_NO_ISSUE: 'Closed as no issue found',
 };
 
 export function CorrectionCase({ workspace, queryId, manager, userId, preferredSource, onBusy, onClose, onChanged }: {
@@ -50,6 +51,8 @@ export function CorrectionCase({ workspace, queryId, manager, userId, preferredS
   const [assignees, setAssignees] = useState<string[]>([]);
   const [chosenSource, setChosenSource] = useState<string>();
   const [assignee, setAssignee] = useState('');
+  const [closingReport, setClosingReport] = useState(false);
+  const [resolutionNote, setResolutionNote] = useState('');
   const [note, setNote] = useState('');
   const [version, setVersion] = useState('');
   const [proof, setProof] = useState('');
@@ -108,6 +111,10 @@ export function CorrectionCase({ workspace, queryId, manager, userId, preferredS
       }
       if (!result.anchor_confirmed) setError('The change was saved. Its Fabric anchor is pending.');
       setNote('');
+      if (action === 'CLOSE_NO_ISSUE') {
+        setClosingReport(false);
+        setResolutionNote('');
+      }
       setRevision(value => value + 1);
       onChanged();
     } catch (problem) {
@@ -152,7 +159,7 @@ export function CorrectionCase({ workspace, queryId, manager, userId, preferredS
         </div>) : <p className="source-meta">No source identified.</p>}
       </section>}
       {state.request_note && <div className="case-note"><h4>Correction instructions</h4><p>{state.request_note}</p></div>}
-      {state.closure_note && <div className="case-note"><h4>Closure note</h4><p>{state.closure_note}</p></div>}
+      {state.closure_note && <div className="case-note"><h4>{state.closure === 'NO_ISSUE_FOUND' ? 'No issue found' : 'Closure note'}</h4><p>{state.closure_note}</p></div>}
       {awaitingCorrection && state.rejected_version && <p className="source-meta">
         Version {state.rejected_version} was rejected. Submit a new version to continue.
       </p>}
@@ -165,7 +172,19 @@ export function CorrectionCase({ workspace, queryId, manager, userId, preferredS
             : 'Submit a new version of this document, then link it below.'}</p></div>
       </div>}
       {manager && !closed && state.status !== 'CLOSURE_PENDING' && details?.can_take_ownership && <button className="upload-submit" disabled={pending} onClick={() => void update('TAKE_OWNERSHIP')}>Take ownership</button>}
-      {canRequestCorrection && <form className="upload-form review-form case-form" onSubmit={event => {
+      {canRequestCorrection && (closingReport ? <form className="upload-form review-form case-form" onSubmit={event => {
+        event.preventDefault();
+        void update('CLOSE_NO_ISSUE', { note: resolutionNote });
+      }}>
+        <h4>No issue found</h4>
+        <label>Reason shown to the reporter<textarea required rows={3} maxLength={1000}
+          value={resolutionNote} disabled={pending} onChange={event => setResolutionNote(event.target.value)} /></label>
+        <div className="review-actions">
+          <button className="upload-submit" disabled={pending || !resolutionNote.trim()}>Confirm closure</button>
+          <button type="button" className="outline-button" disabled={pending} onClick={() => setClosingReport(false)}>Cancel</button>
+        </div>
+      </form> : <button className="outline-button" disabled={pending} onClick={() => setClosingReport(true)}>Close report</button>)}
+      {canRequestCorrection && !closingReport && <form className="upload-form review-form case-form" onSubmit={event => {
         event.preventDefault();
         if (source) void update('REQUEST_CORRECTION', { doc_id: source.doc_id, version: source.version, assignee, note });
       }}>

@@ -341,7 +341,8 @@ def test_private_history_on_postgresql(monkeypatch):
         alerts_path = "/workspaces/WS_TEST/report-alerts"
         assert added_user.get(alerts_path).json() == []
         for _ in range(2):
-            extra_query = first.post(chat_path, json={"question": "Another question"}).json()["query_id"]
+            extra_answer = first.post(chat_path, json={"question": "Another question"}).json()
+            extra_query = extra_answer["query_id"]
             assert first.post(f"{chat_path}/queries/{extra_query}/report", json=reason).status_code == 200
         alerts = added_user.get(alerts_path).json()
         assert len(alerts) == 1 and alerts[0]["report_count"] == 3
@@ -426,6 +427,31 @@ def test_private_history_on_postgresql(monkeypatch):
             db.execute("DELETE FROM correction_case_events WHERE query_id = %s AND revision = 2", (recent_query,))
         checked = added_user.get(f"{status_path}/verify").json()["events"]
         assert any(event["status"] == "MISSING_LOG" for event in checked)
+
+        auditor_role = "Workspace Manager"
+        no_issue_path = f"{reports_endpoint}/{extra_query}"
+        report_reply = {"action": "CLOSE_NO_ISSUE", "note": "The answer matches the approved policy."}
+        assert first.patch(no_issue_path, json=report_reply).status_code == 403
+        assert added_user.patch(no_issue_path, json={"action": "TAKE_OWNERSHIP"}).json()["anchor_confirmed"]
+        assert added_user.patch(no_issue_path, json={**report_reply, "note": " "}).status_code == 422
+        extra_history = f"{history_path}/{extra_answer['conversation_id']}"
+        extra_statuses = f"{extra_history}/report-statuses"
+        anchors_online = False
+        assert added_user.patch(no_issue_path, json=report_reply).json()["status"] == "CLOSURE_PENDING"
+        assert first.get(extra_statuses).json() == [{"query_id": extra_query, "report_status": "CLOSURE_PENDING"}]
+        anchors_online = True
+        assert added_user.post(f"{no_issue_path}/retry-anchor").json()["anchor_confirmed"]
+        assert added_user.patch(no_issue_path, json=report_reply).status_code == 409
+        resolution = {"outcome": "NO_ISSUE_FOUND", "note": report_reply["note"]}
+        assert first.get(extra_statuses).json() == [{
+            "query_id": extra_query, "report_status": "RESOLVED", "report_resolution": resolution,
+        }]
+        assert first.get(extra_history).json()["turns"][0]["answer"]["report_resolution"] == resolution
+        assert second.get(extra_statuses).status_code in {403, 404}
+        auditor_role = "Auditor"
+        no_issue_events = added_user.get(f"{no_issue_path}/verify").json()["events"]
+        assert no_issue_events[-1]["action"] == "CLOSE_NO_ISSUE"
+        assert no_issue_events[-1]["status"] == "VERIFIED" and no_issue_events[-1]["tx_id"] == "case-tx"
 
         doc_status = "REVOKED"
         hidden = first.get(detail).json()["turns"][0]["answer"]
