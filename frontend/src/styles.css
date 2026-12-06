@@ -670,3 +670,7 @@ h1, h2, h3, p { margin: 0; }
 .admin-week-track { display: flex; height: 105px; align-items: end; justify-content: center; padding-top: 20px; border-bottom: 1px solid var(--line); }
 .admin-week-track > span { position: relative; width: min(55%, 46px); border-radius: 4px 4px 0 0; background: var(--accent); }
 .admin-week-track strong { position: absolute; top: 0; left: 50%; transform: translate(-50%, -100%); font-size: 12px; }
+
+.manager-section-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.manager-overview .overview-chart-bars { margin-block: 12px; }
+.manager-overview td small { display: block; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }

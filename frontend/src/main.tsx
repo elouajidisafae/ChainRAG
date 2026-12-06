@@ -1,3 +1,4 @@
+import { WorkspaceOverview } from './WorkspaceOverview';
 import { StrictMode, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -50,7 +51,7 @@ type Workspace = { workspace_id: string; name: string; role: string };
 type ConversationSummary = Pick<Conversation, 'id' | 'title'>;
 type SelectedSource = { turnId: string; source: Source };
 
-type WorkspaceView = 'chat' | 'documents' | 'review' | 'members' | 'audit' | 'admin' | 'activity';
+type WorkspaceView = 'chat' | 'documents' | 'workspace-overview' | 'review' | 'members' | 'audit' | 'admin' | 'activity';
 
 const defaultWorkspace = 'WS_IMPORT_DEMO';
 const prompts = [
@@ -163,7 +164,7 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
   const canChat = !session.history_enabled || chatWorkspaces.length > 0;
   const availablePages: WorkspaceView[] = [];
   if (canChat) availablePages.push('chat');
-  if (reviewWorkspaces.length) availablePages.push('review', 'members');
+  if (reviewWorkspaces.length) availablePages.push('workspace-overview', 'review', 'members');
   if (documentWorkspaces.length) availablePages.push('documents');
   if (auditWorkspaces.length) availablePages.push('audit');
   if (session.is_system_admin) availablePages.push('admin');
@@ -172,13 +173,14 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
   const view = canOpenRequestedPage ? requestedView : availablePages[0] ?? null;
   const showDocuments = view === 'documents';
   const showReview = view === 'review';
+  const showWorkspaceOverview = view === 'workspace-overview';
   const showMembers = view === 'members';
   const showAudit = view === 'audit';
   const showChat = view === 'chat';
   const showAdmin = view === 'admin';
   const showActivity = view === 'activity';
   const viewWorkspaces = showAudit ? auditWorkspaces : showDocuments ? documentWorkspaces
-    : showReview || showMembers ? reviewWorkspaces : chatWorkspaces;
+    : showWorkspaceOverview || showReview || showMembers ? reviewWorkspaces : chatWorkspaces;
   const singleWorkspace = viewWorkspaces.length === 1 ? viewWorkspaces[0] : undefined;
   const activeWorkspace = singleWorkspace ?? viewWorkspaces.find((item) => item.workspace_id === workspaceSelection);
   const workspace = session.history_enabled ? activeWorkspace?.workspace_id ?? '' : workspaceSelection;
@@ -443,7 +445,7 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
     : turns.at(-1);
   const sources = sourceTurn?.answer?.sources ?? [];
 
-  const fullWorkspacePage = showDocuments || showReview || showMembers || showAudit;
+  const fullWorkspacePage = showWorkspaceOverview || showDocuments || showReview || showMembers || showAudit;
   const workspaceControl = <div className="workspace-section">
       <label className="label" htmlFor={session.history_enabled && viewWorkspaces.length > 1 ? 'workspace-select' : undefined}>Workspace</label>
       {session.history_enabled ? (
@@ -481,6 +483,8 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
             onClick={() => openPage('chat')}><MessageSquare size={16} /> Chat</button>}
           {documentWorkspaces.length > 0 && <button className="outline-button" disabled={pending || uploading}
             aria-current={showDocuments ? 'page' : undefined} onClick={() => openPage('documents')}><FileText size={16} /> Documents</button>}
+          {reviewWorkspaces.length > 0 && <button className="outline-button" disabled={pending || uploading}
+            aria-current={showWorkspaceOverview ? 'page' : undefined} onClick={() => openPage('workspace-overview')}><Layers3 size={16} /> Workspace Overview</button>}
           {reviewWorkspaces.length > 0 && <button className="outline-button" disabled={pending || uploading}
             aria-current={showReview ? 'page' : undefined} onClick={() => openPage('review')}><ShieldCheck size={16} /> Review</button>}
           {reviewWorkspaces.length > 0 && <button className="outline-button" disabled={pending || uploading}
@@ -538,14 +542,15 @@ function WorkspaceApp({ session, onSignedOut, theme, onThemeChange }: {
         : showAdmin ? (adminPage === 'dashboard' ? <AdminDashboard /> : adminPage === 'maintenance' ? <AdminMaintenance /> : adminPage === 'users' && adminUserPage !== 'auditors' ? <AdminUsers key={adminUserPage} managersOnly={adminUserPage === 'managers'} onBusy={setUploading} />
         : adminPage === 'users' && adminUserPage === 'auditors' ? <AdminAuditAccess onBusy={setUploading} onChanged={() => setWorkspacesRevision(value => value + 1)} />
         : <AdminWorkspaces onBusy={setUploading} onCreated={() => setWorkspacesRevision((value) => value + 1)} />) : showAudit ? <AuditReports workspaces={auditWorkspaces} onBusy={setUploading} /> : !workspace || !view ? <main className="main">
-        <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>{showChat ? 'Document chat' : showDocuments ? 'Documents' : showMembers ? 'Members' : showAudit ? 'Audit' : showReview ? 'Review' : 'Workspaces'}</h1></div>{fullWorkspacePage && workspaceControl}</header>
+        <header className="topbar"><div className="topbar-title"><Layers3 size={18} /><h1>{showChat ? 'Document chat' : showDocuments ? 'Documents' : showMembers ? 'Members' : showAudit ? 'Audit' : showReview ? 'Review' : showWorkspaceOverview ? 'Workspace Overview' : 'Workspaces'}</h1></div>{fullWorkspacePage && workspaceControl}</header>
         <section className="workspace-empty" aria-live="polite">
           <span className="source-icon"><Layers3 size={23} /></span>
           {workspacesLoading ? <h2>Loading workspaces…</h2> : workspaceError ? <h2>Workspaces unavailable</h2>
             : canChooseWorkspace ? <><h2>Select a workspace</h2><p>Choose an available workspace to continue.</p></>
             : <><h2>No workspaces available</h2><p>You have no active workspace memberships.</p></>}
         </section>
-      </main> : showMembers ? <WorkspaceMembers key={workspace} workspace={workspace}
+      </main> : showWorkspaceOverview ? <WorkspaceOverview key={workspace} workspace={workspace}
+        workspaceControl={workspaceControl} userId={session.user_id} onBusy={setUploading} onReview={() => openPage('review')} /> : showMembers ? <WorkspaceMembers key={workspace} workspace={workspace}
         workspaceControl={workspaceControl} onBusy={setUploading} /> : showReview ? <main className="main">
         <header className="topbar"><div className="topbar-title"><ShieldCheck size={18} /><h1>Review</h1></div>{workspaceControl}</header>
         <div className="documents-content">

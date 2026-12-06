@@ -4,7 +4,7 @@ import { Download, FileText, LoaderCircle } from 'lucide-react';
 import { WorkspaceDialog } from './WorkspaceDialog';
 import { Documents } from './Documents';
 
-type DocumentRecord = {
+export type DocumentRecord = {
   doc_id: string;
   version: string;
   status: string;
@@ -14,7 +14,7 @@ type DocumentRecord = {
   scan_verdict: string | null;
 };
 
-type DocumentVersion = DocumentRecord & {
+export type DocumentVersion = DocumentRecord & {
   is_current: boolean;
   ipfs_cid: string;
   sha256_hash: string;
@@ -24,7 +24,7 @@ type DocumentVersion = DocumentRecord & {
   validation_comment: string;
 };
 
-const statusLabels: Record<string, string> = {
+export const statusLabels: Record<string, string> = {
   PENDING: 'Pending review',
   APPROVED: 'Approved',
   REJECTED: 'Rejected',

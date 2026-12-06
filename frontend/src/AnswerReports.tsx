@@ -60,7 +60,7 @@ export function ReportAnswer({ workspace, queryId, question, answer, sources, re
   </div>;
 }
 
-type AnswerReport = {
+export type AnswerReport = {
   query_id: string;
   reason: string;
   reported_at: string;
@@ -105,7 +105,7 @@ function groupReports(reports: AnswerReport[]) {
   return [...groups].sort(([, left], [, right]) => right.reports.size - left.reports.size || left.name.localeCompare(right.name));
 }
 
-function unresolved(report: AnswerReport) {
+export function unresolved(report: AnswerReport) {
   return report.review_status !== 'RESOLVED'
     && !['CORRECTED', 'RESOLVED'].includes(report.correction_case?.status ?? '');
 }
