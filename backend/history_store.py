@@ -271,6 +271,16 @@ class HistoryStore:
             """, (*params, action, action)).fetchall()
         return {"counts": counts, "entries": entries}
 
+    def activity_case_receipts(self, workspace_id, query_id, actor):
+        with self.connect() as db:
+            return db.execute("""
+                SELECT e.evidence->>'action' AS action, e.evidence->>'occurred_at' AS occurred_at,
+                       e.fabric_tx_id
+                FROM correction_case_events e JOIN answer_reports r USING (query_id)
+                WHERE r.workspace_id = %s AND e.query_id = %s
+                  AND e.evidence->>'actor_id' = %s
+            """, (workspace_id, query_id, actor)).fetchall()
+
     def admin_activity_summary(self, user_id, start, selected, selected_end, now, action):
         scope = """
             WHERE user_id = %s AND workspace_id IS NULL

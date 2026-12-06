@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, SecretStr, TypeAdapter
 
 from audit.qdrant_integrity import inspect_index, manifest_count
 from audit.signed_integrity import AuditChallenge, IndexObservation, VerificationRequest, canonical_bytes, load_verifier_key, verify_attestation
+from backend.activity_evidence import enrich_activity_transactions
 from backend.anchor_worker import register_anchor_worker
 from backend.audit_reports import register_audit_reports
 from backend.maintenance import ServiceCheck, collect_service_checks
@@ -396,6 +397,8 @@ def create_app() -> FastAPI:
             user_id, [item.workspace_id for item in memberships],
             [item.workspace_id for item in memberships if item.role == "End User"], is_admin, workspace, action,
         )
+        with httpx.Client(base_url=gateway_url) as gateway:
+            enrich_activity_transactions(result["entries"], user_id, gateway, history)
         return {**result, "workspaces": memberships, "is_admin": is_admin}
 
     def initial_workspace_tx(gateway, workspace_id, owner_id, actor, timeout):
@@ -423,7 +426,7 @@ def create_app() -> FastAPI:
                 by_name = {}
                 for workspace in directory:
                     try:
-                        created = datetime.fromisoformat(workspace["created_at"])
+                        created = datetime.fromisoformat(workspace["created_at"].replace("Z", "+00:00"))
                         if created.tzinfo is not None:
                             by_name.setdefault(workspace["name"], []).append((workspace["workspace_id"], created))
                     except (ValueError, TypeError, KeyError):

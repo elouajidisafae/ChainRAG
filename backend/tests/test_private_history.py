@@ -49,6 +49,7 @@ def test_private_history_on_postgresql(monkeypatch):
     workspaces = []
     query_anchors = {}
     case_anchors = {}
+    role_history = []
     corrected_data = b"Full-time employees are entitled to 30 days of paid leave."
     prepared = app.DocumentPreparer(app.Settings.from_env()).prepare(
         corrected_data, "policy.txt", "WS_TEST", "DOC_HISTORY", 2,
@@ -96,7 +97,12 @@ def test_private_history_on_postgresql(monkeypatch):
             payload = json.loads(request.content)
             assert payload == {"manager_id": alice, "user_id": bob, "role": "Document Manager", "reason": "RESPONSIBILITY_CHANGE"}
             members.append({"workspace_id": "WS_MANAGED", "user_id": bob, "role": payload["role"], "status": "ACTIVE"})
+            role_history.append({"workspace_id": "WS_MANAGED", "actor_id": alice, "user_id": bob,
+                                 "new_role": payload["role"], "recorded_at": datetime.now(timezone.utc).isoformat(),
+                                 "tx_id": "b" * 64})
             return httpx.Response(200, json={"status": "OK"})
+        if request.url.path == "/fabric/workspaces/WS_MANAGED/role-history":
+            return httpx.Response(200, json=role_history)
         if request.url.path == "/fabric/workspaces/WS_MANAGED/members/revoke":
             assert json.loads(request.content) == {"manager_id": alice, "user_id": bob, "reason": "OFFBOARDING"}
             members[-1]["status"] = "REVOKED"
@@ -304,6 +310,8 @@ def test_private_history_on_postgresql(monkeypatch):
 
         personal = first.get("/activity").json()
         assert {entry["action"] for entry in personal["entries"]} == {"conversation", "membership_changed"}
+        assignment = next(entry for entry in personal["entries"] if entry["result"] == "Document Manager")
+        assert assignment["tx_id"] == "b" * 64
         conversation_entry = next(entry for entry in personal["entries"] if entry["action"] == "conversation")
         assert conversation_entry["conversation_id"] == conversation_id
         assert second.get("/activity").json()["entries"] == []
