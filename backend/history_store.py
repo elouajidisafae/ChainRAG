@@ -275,7 +275,7 @@ class HistoryStore:
         with self.connect() as db:
             return db.execute("""
                 SELECT e.evidence->>'action' AS action, e.evidence->>'occurred_at' AS occurred_at,
-                       e.fabric_tx_id
+                       e.fabric_tx_id, e.evidence
                 FROM correction_case_events e JOIN answer_reports r USING (query_id)
                 WHERE r.workspace_id = %s AND e.query_id = %s
                   AND e.evidence->>'actor_id' = %s

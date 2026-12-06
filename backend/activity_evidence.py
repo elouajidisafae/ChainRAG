@@ -1,10 +1,13 @@
 """Read transaction references for activity whose evidence is recorded separately."""
 from datetime import datetime, timedelta
+from hashlib import sha256
 from time import monotonic
 from urllib.parse import quote
 from uuid import UUID
 
 import httpx
+
+from audit.signed_integrity import canonical_bytes
 
 DOCUMENT_STATUS = {
     "document_approved": "APPROVED",
@@ -13,6 +16,7 @@ DOCUMENT_STATUS = {
 }
 ELIGIBLE = {*DOCUMENT_STATUS, "membership_changed", "report_reviewed"}
 MAX_DELAY = timedelta(minutes=2)
+CLOCK_TOLERANCE = timedelta(seconds=5)
 
 
 def matching_transaction(candidates, occurred_at):
@@ -24,7 +28,7 @@ def matching_transaction(candidates, occurred_at):
             difference = occurred_at - datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
         except (TypeError, ValueError):
             continue
-        if timedelta(0) <= difference <= MAX_DELAY:
+        if -CLOCK_TOLERANCE <= difference <= MAX_DELAY:
             valid_id = isinstance(tx_id, str) and len(tx_id) == 64 and all(char in "0123456789abcdef" for char in tx_id)
             matches.add(tx_id if valid_id else None)
     return next(iter(matches)) if len(matches) == 1 else None
@@ -71,10 +75,26 @@ def enrich_activity_transactions(entries, actor, gateway, history):
             key = (workspace, query_id)
             if key not in case_cache:
                 case_cache[key] = history.activity_case_receipts(workspace, query_id, actor)
-            candidates = [
-                (event["occurred_at"], event["fabric_tx_id"])
-                for event in case_cache[key] if event["action"] == entry["result"]
-            ]
+            events = [event for event in case_cache[key] if event["action"] == entry["result"]]
+            candidates = []
+            for event in events:
+                tx_id = event["fabric_tx_id"]
+                evidence = event["evidence"]
+                if not tx_id:
+                    try:
+                        event_id = str(UUID(evidence.get("event_id", "")))
+                    except (TypeError, ValueError, AttributeError):
+                        continue
+                    endpoint = f"/fabric/audit/workspaces/{quote(workspace, safe='')}/cases/{query_id}/anchors"
+                    expected = {
+                        "event_id": event_id, "case_id": str(query_id), "workspace_id": workspace,
+                        "event_sha256": sha256(canonical_bytes(evidence)).hexdigest(),
+                    }
+                    matches = [anchor for anchor in read_ledger(endpoint)
+                               if all(anchor.get(field) == value for field, value in expected.items())]
+                    if len(matches) == 1:
+                        tx_id = matches[0].get("tx_id")
+                candidates.append((event["occurred_at"], tx_id))
         else:
             doc_id, separator, version = target.rpartition(" · v")
             if not separator or not doc_id or not version:
