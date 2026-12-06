@@ -672,5 +672,42 @@ h1, h2, h3, p { margin: 0; }
 .admin-week-track strong { position: absolute; top: 0; left: 50%; transform: translate(-50%, -100%); font-size: 12px; }
 
 .manager-section-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-.manager-overview .overview-chart-bars { margin-block: 12px; }
 .manager-overview td small { display: block; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
+
+.manager-version-chart { display: grid; grid-template-columns: minmax(110px, 176px) minmax(0, 340px); align-items: center; gap: clamp(12px, 4vw, 36px); padding: 12px 0 20px; }
+.manager-donut { display: grid; place-items: center; aspect-ratio: 1; border-radius: 50%; background: var(--line); }
+.manager-donut > div { display: flex; flex-direction: column; justify-content: center; align-items: center; width: 70%; aspect-ratio: 1; border-radius: 50%; background: var(--surface); color: var(--muted); font-size: 12px; }
+.manager-donut strong { color: var(--accent); font-size: clamp(23px, 4vw, 34px); }
+.manager-chart-legend { display: grid; gap: 4px; }
+.manager-chart-legend button, .manager-report-chart button {
+  width: 100%; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; text-align: left; padding: 7px; cursor: pointer;
+}
+.manager-chart-legend button { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; font-size: 13px; }
+.manager-chart-legend button[aria-pressed="true"], .manager-report-chart button[aria-pressed="true"] { border-color: var(--line); background: var(--sidebar); }
+.manager-chart-legend button:hover, .manager-report-chart button:hover { border-color: var(--accent); }
+.manager-chart-dot { width: 9px; height: 9px; border-radius: 50%; }
+.manager-report-chart { display: grid; gap: 4px; margin: 12px 0 17px; }
+.manager-report-key { display: flex; flex-wrap: wrap; gap: 14px; padding-inline: 7px; color: var(--muted); font-size: 12px; }
+.manager-report-key span { display: inline-flex; align-items: center; gap: 5px; }
+.manager-report-key i { display: block; width: 8px; height: 8px; border-radius: 3px; background: #df9c40; }
+.manager-report-key span:nth-child(2) i { background: var(--accent); }
+.manager-report-chart button { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 12px; overflow-wrap: anywhere; font-size: 13px; }
+.manager-report-track { grid-column: 1 / -1; display: flex; height: 9px; overflow: hidden; border-radius: 5px; background: var(--line); }
+.manager-report-track > span:first-child { background: #df9c40; }
+.manager-report-track > span:nth-child(2) { background: var(--accent); }
+.manager-trend { margin: 18px 0 12px; padding: 10px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--sidebar); }
+.manager-trend-plot { position: relative; height: clamp(105px, 17vw, 170px); }
+.manager-trend-plot svg { position: absolute; width: 100%; height: 100%; }
+.manager-trend-plot line { stroke: var(--line); vector-effect: non-scaling-stroke; }
+.manager-trend-plot polygon { fill: color-mix(in srgb, var(--accent) 12%, transparent); }
+.manager-trend-plot polyline { stroke: var(--accent); stroke-width: 2px; vector-effect: non-scaling-stroke; fill: none; }
+.manager-trend-plot button { position: absolute; top: var(--point-y); left: var(--point-x); width: 25px; height: 25px; transform: translate(-50%, -50%); display: grid; place-items: center; padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.manager-trend-plot button::before { content: ''; width: 8px; height: 8px; border: 2px solid var(--accent); border-radius: 50%; background: var(--sidebar); }
+.manager-trend-plot button[aria-pressed="true"]::before { background: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); }
+.manager-trend-plot button span { position: absolute; bottom: 100%; padding: 2px 5px; border-radius: 4px; background: var(--surface); color: var(--accent); font-size: 12px; font-weight: 700; visibility: hidden; }
+.manager-trend-plot button:is(:hover,:focus-visible,[aria-pressed="true"]) span { visibility: visible; }
+.manager-trend-axis { display: grid; grid-template-columns: repeat(8, 1fr); text-align: center; gap: 1px; color: var(--muted); font-size: clamp(9px, 1.2vw, 12px); }
+.manager-period-label { margin: 8px 0 0; font-size: 14px; }
+@media (max-width: 420px) {
+  .manager-trend-axis time:nth-child(even):not(:last-child) { visibility: hidden; }
+}

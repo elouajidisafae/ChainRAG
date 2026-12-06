@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { BarChart3 } from 'lucide-react';
 import { unresolved } from './AnswerReports';
 import type { AnswerReport } from './AnswerReports';
@@ -19,13 +19,69 @@ async function read<T>(path: string, signal: AbortSignal): Promise<T> {
   return response.json();
 }
 
-function Bars({ bars, selected, select }: { bars: Bar[]; selected: string; select: (key: string) => void }) {
+const versionColors: Record<string, string> = {
+  PENDING: '#df9c40', APPROVED: '#1fbca8', REJECTED: '#d86d8b', SUPERSEDED: '#8192c9', REVOKED: '#e16f56',
+};
+
+function VersionChart({ bars, selected, select }: { bars: Bar[]; selected: string; select: (key: string) => void }) {
+  const total = bars.reduce((sum, bar) => sum + bar.count, 0);
+  let start = 0;
+  const segments = bars.filter(bar => bar.count).map(bar => {
+    const end = start + bar.count / total * 100;
+    const segment = versionColors[bar.key] + ' ' + start + '% ' + end + '%';
+    start = end;
+    return segment;
+  });
+  return <div className="manager-version-chart">
+    <div className="manager-donut" style={{ background: total ? 'conic-gradient(' + segments.join(',') + ')' : undefined }}>
+      <div><strong>{total}</strong><span>versions</span></div>
+    </div>
+    <div className="manager-chart-legend" role="group" aria-label="Filter document versions">
+      {bars.map(bar => <button type="button" key={bar.key} aria-pressed={bar.key === selected} onClick={() => select(bar.key)}>
+        <span className="manager-chart-dot" style={{ background: versionColors[bar.key] }} /><span>{bar.label}</span><strong>{bar.count}</strong>
+      </button>)}
+    </div>
+  </div>;
+}
+
+function ReportChart({ bars, groups, selected, select }: { bars: Bar[]; groups: Map<string, ReportGroup>; selected: string; select: (key: string) => void }) {
+  const max = Math.max(1, ...bars.map(bar => bar.count));
+  if (!bars.length) return null;
+  return <div className="manager-report-chart">
+    <div className="manager-report-key"><span><i /> Unresolved</span><span><i /> Corrected or resolved</span></div>
+    {bars.map(bar => {
+      const open = [...(groups.get(bar.key)?.reports.values() ?? [])].filter(unresolved).length;
+      return <button type="button" key={bar.key} aria-pressed={bar.key === selected} onClick={() => select(bar.key)}>
+        <span>{bar.label}</span><strong>{bar.count}</strong>
+        <span className="manager-report-track" aria-hidden="true">
+          <span style={{ width: 100 * open / max + '%' }} />
+          <span style={{ width: 100 * (bar.count - open) / max + '%' }} />
+        </span>
+      </button>;
+    })}
+  </div>;
+}
+
+function AccessTrend({ bars, selected, select }: { bars: Bar[]; selected: string; select: (key: string) => void }) {
   const maximum = Math.max(1, ...bars.map(bar => bar.count));
-  return <div className="overview-chart-bars">
-    {bars.map(bar => <button key={bar.key} type="button" className="overview-bar" aria-pressed={bar.key === selected} onClick={() => select(bar.key)}>
-      <span>{bar.label}</span><strong>{bar.count}</strong>
-      <span className="overview-bar-track" aria-hidden="true"><span className="overview-fill-good" style={{ width: 100 * bar.count / maximum + '%' }} /></span>
-    </button>)}
+  const points = bars.map((bar, index) => ({ ...bar,
+    x: 100 * (index + .5) / bars.length, y: 90 - 75 * bar.count / maximum,
+  }));
+  const line = points.map(point => point.x + ',' + point.y).join(' ');
+  return <div className="manager-trend">
+    <div className="manager-trend-plot">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        {[15, 40, 65, 90].map(y => <line key={y} x1="0" x2="100" y1={y} y2={y} />)}
+        <polygon points={points[0].x + ',90 ' + line + ' ' + points.at(-1)!.x + ',90'} />
+        <polyline points={line} />
+      </svg>
+      {points.map(point => <button type="button" key={point.key}
+        style={{ '--point-x': point.x + '%', '--point-y': point.y + '%' } as CSSProperties}
+        aria-label={point.label + ', ' + point.count + ' changes'} aria-pressed={selected === point.key}
+        onClick={() => select(point.key)}><span>{point.count}</span></button>)}
+    </div>
+    <div className="manager-trend-axis" aria-hidden="true">{points.map(point =>
+      <time key={point.key} dateTime={point.key}>{new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(point.key))}</time>)}</div>
   </div>;
 }
 
@@ -129,7 +185,7 @@ export function WorkspaceOverview({ workspace, workspaceControl, userId, onBusy,
             <div><span>Pending review</span><strong>{pendingVersions.length}</strong></div>
             <div><span>Oldest pending version</span><strong>{pendingAge === null ? '—' : pendingAge + ' days'}</strong></div>
           </div>
-          <Bars bars={versionBars} selected={versionFilter} select={setVersionFilter} />
+          <VersionChart bars={versionBars} selected={versionFilter} select={setVersionFilter} />
           <div className="activity-table-wrap"><table className="activity-table workspace-table">
             <thead><tr><th>Document</th><th>Version</th><th>Status</th><th>Submitted (UTC)</th></tr></thead>
             <tbody>{versions?.filter(version => version.status === versionFilter).map(version => <tr key={version.doc_id + ':' + version.version}>
@@ -149,7 +205,7 @@ export function WorkspaceOverview({ workspace, workspaceControl, userId, onBusy,
             <div><span>Unresolved</span><strong>{reports?.filter(unresolved).length}</strong></div>
             <div><span>Corrected or resolved</span><strong>{reports?.filter(report => !unresolved(report)).length}</strong></div>
           </div>
-          <Bars bars={groupBars} selected={activeGroup ?? ''} select={setGroupFilter} />
+          <ReportChart bars={groupBars} groups={groups} selected={activeGroup ?? ''} select={setGroupFilter} />
           {selectedGroup ? <div className="activity-table-wrap"><table className="activity-table workspace-table">
             <thead><tr><th>Reported (UTC)</th><th>Reason</th><th>Status</th><th>Case</th></tr></thead>
             <tbody>{[...selectedGroup.reports.values()].map(report => <tr key={report.query_id}>
@@ -165,7 +221,8 @@ export function WorkspaceOverview({ workspace, workspaceControl, userId, onBusy,
         <h2>Access changes</h2>
         <p className="source-meta">Last eight weeks · Weeks start Monday (UTC)</p>
         <State pending={roles === undefined} error={roles === null}>
-          <Bars bars={roleBars} selected={activeWeek} select={setRoleWeek} />
+          <AccessTrend bars={roleBars} selected={activeWeek} select={setRoleWeek} />
+          <h3 className="manager-period-label">Week of {date(activeWeek)}</h3>
           <div className="demo-metrics" aria-label="Selected week totals">
             <div><span>Roles assigned</span><strong>{roleRows.filter(row => !row.previous_role && row.new_role).length}</strong></div>
             <div><span>Roles changed</span><strong>{roleRows.filter(row => row.previous_role && row.new_role).length}</strong></div>
