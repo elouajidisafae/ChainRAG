@@ -271,6 +271,45 @@ class HistoryStore:
             """, (*params, action, action)).fetchall()
         return {"counts": counts, "entries": entries}
 
+    def reader_statistics(self, user_id, workspace_ids, period_start, week_start, week_end, now):
+        scope = """
+            FROM conversations c JOIN conversation_turns t ON t.conversation_id = c.id
+            WHERE c.owner_user_id = %s AND c.workspace_id = ANY(%s)
+        """
+        params = (user_id, workspace_ids)
+        recorded = """
+            FROM conversations c JOIN conversation_turns t ON t.conversation_id = c.id
+            JOIN rag_query_audit q ON q.workspace_id = c.workspace_id
+                AND q.query_id = (t.response->>'query_id')::uuid
+            WHERE c.owner_user_id = %s AND c.workspace_id = ANY(%s)
+        """
+        timestamp = "(q.evidence->>'recorded_at')::timestamptz"
+        with self.connect() as db:
+            totals = db.execute("""
+                SELECT count(*) AS questions, count(DISTINCT c.id) AS conversations
+            """ + scope, params).fetchone()
+            weeks = db.execute(f"""
+                SELECT date_trunc('week', {timestamp} AT TIME ZONE 'UTC')::date AS week, count(*) AS count
+            """ + recorded + f" AND {timestamp} >= %s AND {timestamp} < %s GROUP BY 1 ORDER BY 1",
+                (*params, period_start, now)).fetchall()
+            conversations = db.execute(f"""
+                SELECT c.id, c.workspace_id, c.title, count(*) AS questions, max({timestamp}) AS last_question
+            """ + recorded + f""" AND {timestamp} >= %s AND {timestamp} < %s
+                GROUP BY c.id ORDER BY last_question DESC, c.id LIMIT 100
+            """, (*params, week_start, week_end)).fetchall()
+            reports = db.execute("""
+                SELECT DISTINCT r.query_id, r.workspace_id, r.reported_at, r.reason,
+                       r.review_status AS report_status, r.correction_case,
+                       c.id AS conversation_id, c.title
+                FROM conversations c JOIN conversation_turns t ON t.conversation_id = c.id
+                JOIN answer_reports r ON r.workspace_id = c.workspace_id
+                    AND r.query_id = (t.response->>'query_id')::uuid
+                WHERE c.owner_user_id = %s AND c.workspace_id = ANY(%s)
+                ORDER BY r.reported_at DESC, r.query_id LIMIT 100
+            """, params).fetchall()
+        return {"totals": totals, "weeks": weeks, "conversations": conversations, "reports": reports,
+                "period_start": period_start.date(), "selected_week": week_start.date()}
+
     def activity_case_receipts(self, workspace_id, query_id, actor):
         with self.connect() as db:
             return db.execute("""

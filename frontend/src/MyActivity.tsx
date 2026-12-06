@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ReaderStatistics } from './ReaderStatistics';
 import { Activity, ArrowUpRight, Layers3, MessageSquare, Clock } from 'lucide-react';
 
 const actionLabels: Record<string, string> = {
@@ -68,7 +69,8 @@ export function MyActivity({ admin, initialWorkspace, onOpenConversation }: {
 
   const counts = data?.counts ?? [];
   const total = counts.reduce((sum, item) => sum + item.count, 0);
-  const conversationView = !admin && Boolean(data?.workspaces.some(item => item.role === 'End User' && (workspace === 'all' || item.workspace_id === workspace))) &&
+  const readerWorkspace = !admin && data?.workspaces.some(item => item.role === 'End User' && (workspace === 'all' || item.workspace_id === workspace));
+  const conversationView = readerWorkspace &&
     (action === 'conversation' || (action === 'all' && counts.every(item => item.action === 'conversation')));
   const biggest = Math.max(1, ...counts.map(item => item.count));
   const showTransactions = Boolean(data?.entries.some(entry => entry.tx_id));
@@ -98,6 +100,7 @@ export function MyActivity({ admin, initialWorkspace, onOpenConversation }: {
           </select>
         </label>
       </section>
+      {readerWorkspace && <ReaderStatistics key={workspace} workspace={workspace} onOpenConversation={onOpenConversation} />}
       {error && <p className="error" role="alert">{error}</p>}
       {loading ? <p role="status">Loading activity…</p> : data && <>
         <section className="activity-cards" aria-label="Activity overview">

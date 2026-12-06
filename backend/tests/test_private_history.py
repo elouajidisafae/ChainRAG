@@ -347,6 +347,15 @@ def test_private_history_on_postgresql(monkeypatch):
         assert second.post(report_endpoint, json=reason).status_code == 404
         assert first.post(report_endpoint, json=reason).json() == {"status": "reported"}
         assert first.post(report_endpoint, json=reason).json() == {"status": "already_reported"}
+        stats_path = "/activity/reader-statistics"
+        stats = first.get(stats_path, params={"workspace": "WS_TEST"}).json()
+        assert stats["totals"] == {"questions": 2, "conversations": 1}
+        assert sum(week["count"] for week in stats["weeks"]) == 2
+        assert stats["conversations"][0]["questions"] == 2
+        assert stats["reports"][0]["query_id"] == recent_query
+        assert second.get(stats_path, params={"workspace": "WS_TEST"}).json()["reports"] == []
+        assert first.get(stats_path, params={"workspace": "WS_MANAGED"}).status_code == 403
+        assert administrator.get(stats_path).status_code == 403
         updated_turns = first.get(detail).json()["turns"]
         assert updated_turns[0]["answer"]["reported"] is False
         assert updated_turns[1]["answer"]["reported"] is True

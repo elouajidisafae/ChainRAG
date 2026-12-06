@@ -401,6 +401,31 @@ def create_app() -> FastAPI:
             enrich_activity_transactions(result["entries"], user_id, gateway, history)
         return {**result, "workspaces": memberships, "is_admin": is_admin}
 
+    @app.get("/activity/reader-statistics")
+    def reader_statistics(workspace: str = "all", week: int = Query(default=0, ge=0, le=7),
+                          user_id: str = Depends(require_user)):
+        if history is None:
+            raise HTTPException(503, "Statistics require private history.")
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=30) as gateway:
+                memberships = fetch_workspaces(gateway, user_id)
+            allowed = [item.workspace_id for item in memberships if item.role == "End User"]
+            selected = allowed if workspace == "all" else [item for item in allowed if item == workspace]
+            if not selected:
+                raise HTTPException(403, "End User access is required.")
+            now = datetime.now(timezone.utc)
+            monday = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+            selected_week = monday - timedelta(weeks=week)
+            summary = history.reader_statistics(user_id, selected, monday - timedelta(weeks=7),
+                                                selected_week, selected_week + timedelta(weeks=1), now)
+            for workspace_id in selected:
+                project_conversation_report_statuses(workspace_id, [
+                    row for row in summary["reports"] if row["workspace_id"] == workspace_id
+                ])
+            return summary
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Could not load personal statistics.") from exc
+
     def initial_workspace_tx(gateway, workspace_id, owner_id, actor, timeout):
         events = gateway.get(f"/fabric/workspaces/{quote(workspace_id, safe='')}/role-history", timeout=timeout).raise_for_status().json()
         initial = events[0] if isinstance(events, list) and events else None
