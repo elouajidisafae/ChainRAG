@@ -658,3 +658,15 @@ h1, h2, h3, p { margin: 0; }
   background: var(--surface); color: var(--flow-color); text-align: center;
   font-size: clamp(9px, 1.2vw, 12px); font-weight: 650; line-height: 1.15;
 }
+
+.admin-action-chart h3 { margin: 14px 0 8px; }
+.admin-chart-controls { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.admin-chart-controls > div { display: grid; gap: 4px; font-size: 13px; }
+.admin-week-scroll { overflow-x: auto; }
+.admin-week-chart { display: flex; min-width: min-content; gap: 5px; padding: 6px 0; }
+.admin-week-chart button { display: grid; flex: 1; min-width: 48px; gap: 6px; padding: 6px 3px; border: 1px solid var(--line); border-radius: 7px; background: var(--sidebar); color: inherit; cursor: pointer; }
+.admin-week-chart button:hover, .admin-week-chart button[aria-pressed="true"] { border-color: var(--accent); }
+.admin-week-chart time { color: var(--muted); white-space: nowrap; font-size: 11px; }
+.admin-week-track { display: flex; height: 105px; align-items: end; justify-content: center; padding-top: 20px; border-bottom: 1px solid var(--line); }
+.admin-week-track > span { position: relative; width: min(55%, 46px); border-radius: 4px 4px 0 0; background: var(--accent); }
+.admin-week-track strong { position: absolute; top: 0; left: 50%; transform: translate(-50%, -100%); font-size: 12px; }

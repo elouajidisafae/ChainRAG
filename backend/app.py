@@ -1,7 +1,7 @@
 """API locale d’import documentaire pour ChainRAG."""
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from dataclasses import asdict, replace
 from functools import lru_cache
 from pathlib import Path
@@ -11,7 +11,7 @@ from urllib.parse import quote, urlsplit
 from uuid import UUID, uuid4
 
 import httpx
-from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile, status
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, SecretStr, TypeAdapter
 
@@ -332,6 +332,7 @@ def create_app() -> FastAPI:
         user_id = require_user(request)
         if not history.is_system_admin(user_id):
             raise HTTPException(403, "System administrator access is required.")
+        return user_id
 
     @app.middleware("http")
     async def protect_private_responses(request: Request, call_next):
@@ -395,6 +396,22 @@ def create_app() -> FastAPI:
             [item.workspace_id for item in memberships if item.role == "End User"], is_admin, workspace, action,
         )
         return {**result, "workspaces": memberships, "is_admin": is_admin}
+
+    @app.get("/admin/activity-summary")
+    def admin_activity_summary(
+        user_id: str = Depends(require_system_admin),
+        weeks: Literal["4", "8", "12"] = "8",
+        week: int = Query(default=0, ge=0, le=11),
+        action: Literal["all", "account_created", "account_status", "workspace_created", "workspace_access_changed"] = "all",
+    ):
+        period = int(weeks)
+        if week >= period:
+            raise HTTPException(422, "The selected week is outside the period.")
+        now = datetime.now(timezone.utc)
+        monday = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+        start = monday - timedelta(weeks=period - 1)
+        selected = monday - timedelta(weeks=week)
+        return history.admin_activity_summary(user_id, start, selected, selected + timedelta(weeks=1), now, action)
 
     @app.get("/admin/maintenance", response_model=list[ServiceCheck], dependencies=[Depends(require_system_admin)])
     def maintenance():

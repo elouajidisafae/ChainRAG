@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Activity, ArrowRight, Boxes, Fingerprint, GitBranch, LayoutDashboard, ShieldCheck } from 'lucide-react';
 import * as report from './simulationReport';
 import { SimulationPlayer } from './SimulationPlayer';
+import { AdminActivityChart } from './AdminActivityChart';
 
 const workshops = [
   { title: 'From Document to Answer', icon: Boxes },
@@ -293,6 +294,7 @@ export function AdminDashboard() {
           <OverviewChart title="Workspace status" loading={!snapshot} items={snapshot?.workspaces} />
         </div>
       </section>
+      <AdminActivityChart revision={revision} />
       <section className="upload-card document-list demo-workshop">
         <h2>How ChainRAG Works</h2>
         <p className="demo-sample">Simulation · Sample data</p>

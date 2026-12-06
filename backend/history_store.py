@@ -271,6 +271,28 @@ class HistoryStore:
             """, (*params, action, action)).fetchall()
         return {"counts": counts, "entries": entries}
 
+    def admin_activity_summary(self, user_id, start, selected, selected_end, now, action):
+        scope = """
+            WHERE user_id = %s AND workspace_id IS NULL
+              AND action IN ('account_created', 'account_status', 'workspace_created', 'workspace_access_changed')
+              AND occurred_at >= %s AND occurred_at < %s
+              AND (%s = 'all' OR action = %s)
+        """
+        with self.connect() as db:
+            buckets = db.execute("""
+                SELECT date_trunc('week', occurred_at AT TIME ZONE 'UTC')::date AS week,
+                       action, count(*) AS count
+                FROM account_activity
+            """ + scope + " GROUP BY 1, 2 ORDER BY 1, 2", (user_id, start, now, action, action)).fetchall()
+            entries = db.execute("""
+                SELECT action, target, result, tx_id, occurred_at
+                FROM account_activity
+            """ + scope + " ORDER BY occurred_at DESC, id DESC LIMIT 100",
+                (user_id, selected, min(selected_end, now), action, action),
+            ).fetchall()
+        return {"period_start": start.date(), "selected_week": selected.date(), "as_of": now,
+                "buckets": buckets, "entries": entries}
+
     def list_conversations(self, user_id: str, workspace_id: str) -> list[dict]:
         with self.connect() as db:
             return db.execute("""

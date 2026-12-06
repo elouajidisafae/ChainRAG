@@ -300,6 +300,17 @@ def test_private_history_on_postgresql(monkeypatch):
         assert conversation_entry["conversation_id"] == conversation_id
         assert second.get("/activity").json()["entries"] == []
         assert any(entry["action"] == "workspace_created" for entry in administrator.get("/activity").json()["entries"])
+        summary_path = "/admin/activity-summary"
+        assert first.get(summary_path).status_code == 403
+        assert administrator.get(summary_path, params={"weeks": "4", "week": 4}).status_code == 422
+        store.record_activity(alice, None, "workspace_created", "Another account's action", "created")
+        store.record_activity(admin, "WS_TEST", "workspace_created", "Workspace-scoped action", "created")
+        summary = administrator.get(summary_path, params={"weeks": "4", "action": "workspace_created"})
+        assert summary.status_code == 200
+        weekly = summary.json()
+        assert sum(bucket["count"] for bucket in weekly["buckets"]) == len(weekly["entries"]) == 1
+        assert weekly["entries"][0]["action"] == "workspace_created"
+        assert administrator.get(summary_path, params={"week": 1}).json()["entries"] == []
         assert [item["action"] for item in first.get("/activity", params={
             "workspace": "WS_TEST", "action": "conversation",
         }).json()["entries"]] == ["conversation"]
