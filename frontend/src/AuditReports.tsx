@@ -39,8 +39,47 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
   return result as T;
 }
 
+type Finding = Envelope['report']['workspaces'][number]['findings'][number];
+type FindingRow = Finding & { workspaceId: string };
+
+function countResults(rows: Finding[]): Counts {
+  const counts: Counts = { Passed: 0, Finding: 0, 'Evidence unavailable': 0, 'Not applicable': 0 };
+  for (const row of rows) counts[row.status] += 1;
+  return counts;
+}
+
+function traceEvidence(row: Finding) {
+  const evidence = row.evidence as { query_status?: string; anchor?: { status?: string } } | null;
+  return { queryStatus: evidence?.query_status, anchored: evidence?.anchor?.status === 'VERIFIED' };
+}
+
 function ReportDetails({ envelope }: { envelope: Envelope }) {
   const { report, anchor } = envelope;
+  const [dimension, setDimension] = useState<'checks' | 'workspaces'>('checks');
+  const [selection, setSelection] = useState<{ group: string; status: ReportStatus }>();
+  const [trace, setTrace] = useState('');
+  const rows: FindingRow[] = report.workspaces.flatMap(space =>
+    space.findings.map(finding => ({ ...finding, workspaceId: space.workspace_id })));
+  const groups = dimension === 'workspaces'
+    ? report.workspaces.map(space => ({ key: space.workspace_id, label: space.name, rows: space.findings }))
+    : allChecks.map(check => ({ key: check, label: checks[check], rows: rows.filter(row => row.check === check) }))
+      .filter(group => group.rows.length);
+  const maximum = Math.max(1, ...groups.map(group => group.rows.length));
+  const traces = rows.filter(row => row.check === 'rag_traceability');
+  const answered = traces.filter(row => traceEvidence(row).queryStatus === 'ANSWERED');
+  const verified = answered.filter(row => traceEvidence(row).anchored);
+  const failed = traces.filter(row => traceEvidence(row).queryStatus === 'ERROR');
+  const visible = rows.filter(row => {
+    if (trace) {
+      if (row.check !== 'rag_traceability') return false;
+      const evidence = traceEvidence(row);
+      return trace === 'failed' ? evidence.queryStatus === 'ERROR'
+        : evidence.queryStatus === 'ANSWERED' && evidence.anchored === (trace === 'verified');
+    }
+    return !selection || row.status === selection.status &&
+      (dimension === 'checks' ? row.check : row.workspaceId) === selection.group;
+  });
+  const filtered = Boolean(selection || trace);
   function download() {
     const url = URL.createObjectURL(new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json' }));
     const link = document.createElement('a');
@@ -67,25 +106,60 @@ function ReportDetails({ envelope }: { envelope: Envelope }) {
       <div><dt>Signing key fingerprint</dt><dd><code>{anchor.key_id}</code></dd></div>
     </dl>
     <dl className="workspace-metrics audit-proof">{statuses.map(status => <div key={status}><dt>{status}</dt><dd>{report.summary[status]}</dd></div>)}</dl>
-    {report.workspaces.length > 1 && <div className="activity-table-wrap">
-      <table className="activity-table workspace-table">
-        <thead><tr><th scope="col">Workspace</th>{statuses.map(status => <th key={status} scope="col">{status}</th>)}</tr></thead>
-        <tbody>{report.workspaces.map(space => <tr key={space.workspace_id}><th scope="row">{space.name}</th>
-          {statuses.map(status => <td key={status}>{space.summary[status]}</td>)}</tr>)}</tbody>
-      </table>
-    </div>}
-    {report.workspaces.map(space => <details className="audit-workspace-detail" key={space.workspace_id} open={report.workspaces.length === 1}>
+    <section className="audit-statistics" aria-label="Audit statistics">
+      <div className="manager-section-heading"><h3>Audit results</h3>
+        <div className="demo-chunks" role="group" aria-label="Group audit results">
+          {(['checks', 'workspaces'] as const).map(value => <button type="button" className="outline-button" key={value}
+            aria-pressed={dimension === value} onClick={() => { setDimension(value); setSelection(undefined); setTrace(''); }}>
+            {value === 'checks' ? 'By check' : 'By workspace'}
+          </button>)}
+        </div>
+      </div>
+      <p className="source-meta">{report.workspaces.length} workspaces · {new Set(rows.map(row => row.check)).size} check types · {rows.length} recorded results</p>
+      <div className="audit-chart-key">{statuses.map(status => <span key={status}><i className={'audit-segment-' + colors[status]} />{status}</span>)}</div>
+      {groups.map(group => {
+        const counts = countResults(group.rows);
+        return <div className="audit-chart-row" key={group.key}>
+          <strong>{group.label}</strong>
+          <div className="audit-chart-track" role="group" aria-label={group.label}>
+            {statuses.filter(status => counts[status]).map(status => <button type="button" key={status}
+              className={'audit-segment-' + colors[status]} style={{ width: 100 * counts[status] / maximum + '%' }}
+              aria-label={status + ': ' + counts[status]} title={status + ': ' + counts[status]}
+              aria-pressed={selection?.group === group.key && selection.status === status}
+              onClick={() => { setTrace(''); setSelection(selection?.group === group.key && selection.status === status
+                ? undefined : { group: group.key, status }); }}>{counts[status]}</button>)}
+          </div>
+        </div>;
+      })}
+      {traces.length > 0 && <section className="audit-trace-stats" aria-label="RAG traceability statistics">
+        <h3>RAG traceability</h3>
+        <p><strong>{verified.length} of {answered.length}</strong> recorded answers have a verified Fabric anchor.</p>
+        <div className="demo-chunks">
+          {[['verified', 'Verified anchors', verified.length], ['other', 'Other answered queries', answered.length - verified.length],
+            ['failed', 'Failed queries', failed.length]].map(([value, label, count]) => <button key={value} type="button"
+              className="outline-button" aria-pressed={trace === value} disabled={count === 0}
+              onClick={() => { setSelection(undefined); setTrace(trace === value ? '' : String(value)); }}>{label} · {count}</button>)}
+        </div>
+        {traces.some(row => !traceEvidence(row).queryStatus) && <p className="source-meta">Results without a recorded query status are excluded from answer coverage.</p>}
+      </section>}
+      {filtered && <div className="manager-section-heading" role="status"><p>{visible.length} of {rows.length} results</p>
+        <button type="button" className="outline-button" onClick={() => { setSelection(undefined); setTrace(''); }}>Clear filters</button></div>}
+    </section>
+    {report.workspaces.map(space => {
+      const findings = visible.filter(row => row.workspaceId === space.workspace_id);
+      if (filtered && !findings.length) return null;
+      return <details className="audit-workspace-detail" key={space.workspace_id} open={filtered || report.workspaces.length === 1}>
       <summary>{space.name} <span className="source-meta">{space.workspace_id}</span></summary>
       <div className="activity-table-wrap"><table className="activity-table workspace-table">
         <thead><tr><th scope="col">Check</th><th scope="col">Item</th><th scope="col">Result</th><th scope="col">Details</th></tr></thead>
-        <tbody>{space.findings.map((finding, index) => <tr key={index}>
+        <tbody>{findings.map((finding, index) => <tr key={index}>
           <td>{checks[finding.check]}</td><th scope="row">{finding.item}</th>
           <td><span className={`table-status table-status-${colors[finding.status]}`}>{finding.status}</span></td>
           <td>{finding.detail}{finding.evidence != null && <details><summary>Evidence</summary>
             <pre className="audit-evidence-json">{JSON.stringify(finding.evidence, null, 2)}</pre></details>}</td>
         </tr>)}</tbody>
       </table></div>
-    </details>)}
+    </details>; })}
   </section>;
 }
 
@@ -251,7 +325,7 @@ export function AuditReports({ workspaces, onBusy }: { workspaces: Workspace[]; 
       {pending && tab !== 'Evidence tools' && <p className="waiting audit-full" role="status">
         {tab === 'Run audit' ? 'Checking evidence, signing and anchoring the report…' : 'Verifying the report…'}
       </p>}
-      {result && <ReportDetails envelope={result} />}
+      {result && <ReportDetails key={result.anchor.report_id} envelope={result} />}
     </div>
   </main>;
 }
