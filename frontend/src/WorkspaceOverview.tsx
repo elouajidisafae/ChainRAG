@@ -19,11 +19,24 @@ async function read<T>(path: string, signal: AbortSignal): Promise<T> {
   return response.json();
 }
 
+export async function loadWorkspaceVersions(base: string, signal: AbortSignal) {
+  const documents = await read<DocumentRecord[]>(base + '/documents', signal);
+  const records: DocumentVersion[] = [];
+  for (let index = 0; index < documents.length; index += 5) {
+    const batch = await Promise.all(documents.slice(index, index + 5).map(async document => {
+      const list = await read<DocumentVersion[]>(base + '/documents/' + encodeURIComponent(document.doc_id) + '/versions', signal);
+      return list.map(version => ({ ...version, filename: version.filename ?? document.filename }));
+    }));
+    records.push(...batch.flat());
+  }
+  return records.sort((left, right) => right.created_at.localeCompare(left.created_at));
+}
+
 const versionColors: Record<string, string> = {
   PENDING: '#df9c40', APPROVED: '#1fbca8', REJECTED: '#d86d8b', SUPERSEDED: '#8192c9', REVOKED: '#e16f56',
 };
 
-function VersionChart({ bars, selected, select }: { bars: Bar[]; selected: string; select: (key: string) => void }) {
+export function VersionChart({ bars, selected, select }: { bars: Bar[]; selected: string; select: (key: string) => void }) {
   const total = bars.reduce((sum, bar) => sum + bar.count, 0);
   let start = 0;
   const segments = bars.filter(bar => bar.count).map(bar => {
@@ -62,7 +75,7 @@ function ReportChart({ bars, groups, selected, select }: { bars: Bar[]; groups: 
   </div>;
 }
 
-function AccessTrend({ bars, selected, select }: { bars: Bar[]; selected: string; select: (key: string) => void }) {
+export function WeeklyTrend({ bars, selected, select, unit }: { bars: Bar[]; selected: string; select: (key: string) => void; unit: string }) {
   const maximum = Math.max(1, ...bars.map(bar => bar.count));
   const points = bars.map((bar, index) => ({ ...bar,
     x: 100 * (index + .5) / bars.length, y: 90 - 75 * bar.count / maximum,
@@ -77,7 +90,7 @@ function AccessTrend({ bars, selected, select }: { bars: Bar[]; selected: string
       </svg>
       {points.map(point => <button type="button" key={point.key}
         style={{ '--point-x': point.x + '%', '--point-y': point.y + '%' } as CSSProperties}
-        aria-label={point.label + ', ' + point.count + ' changes'} aria-pressed={selected === point.key}
+        aria-label={point.label + ', ' + point.count + ' ' + unit} aria-pressed={selected === point.key}
         onClick={() => select(point.key)}><span>{point.count}</span></button>)}
     </div>
     <div className="manager-trend-axis" aria-hidden="true">{points.map(point =>
@@ -87,7 +100,7 @@ function AccessTrend({ bars, selected, select }: { bars: Bar[]; selected: string
 
 const date = (stamp: string) => new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(stamp));
 
-function startOfWeek(stamp: string | number) {
+export function startOfWeek(stamp: string | number) {
   const day = new Date(stamp);
   day.setUTCHours(0, 0, 0, 0);
   day.setUTCDate(day.getUTCDate() - (day.getUTCDay() + 6) % 7);
@@ -120,20 +133,7 @@ export function WorkspaceOverview({ workspace, workspaceControl, userId, onBusy,
     setReports(undefined);
     setRoles(undefined);
 
-    async function loadVersions() {
-      const documents = await read<DocumentRecord[]>(base + '/documents', signal);
-      const records: DocumentVersion[] = [];
-      for (let index = 0; index < documents.length; index += 5) {
-        const batch = await Promise.all(documents.slice(index, index + 5).map(async document => {
-          const list = await read<DocumentVersion[]>(base + '/documents/' + encodeURIComponent(document.doc_id) + '/versions', signal);
-          return list.map(version => ({ ...version, filename: version.filename ?? document.filename }));
-        }));
-        records.push(...batch.flat());
-      }
-      return records.sort((left, right) => right.created_at.localeCompare(left.created_at));
-    }
-
-    void loadVersions().then(result => { if (!signal.aborted) setVersions(result); })
+    void loadWorkspaceVersions(base, signal).then(result => { if (!signal.aborted) setVersions(result); })
       .catch(() => { if (!signal.aborted) setVersions(null); });
     void read<AnswerReport[]>(base + '/answer-reports', signal).then(result => { if (!signal.aborted) setReports(result); })
       .catch(() => { if (!signal.aborted) setReports(null); });
@@ -221,7 +221,7 @@ export function WorkspaceOverview({ workspace, workspaceControl, userId, onBusy,
         <h2>Access changes</h2>
         <p className="source-meta">Last eight weeks · Weeks start Monday (UTC)</p>
         <State pending={roles === undefined} error={roles === null}>
-          <AccessTrend bars={roleBars} selected={activeWeek} select={setRoleWeek} />
+          <WeeklyTrend unit="changes" bars={roleBars} selected={activeWeek} select={setRoleWeek} />
           <h3 className="manager-period-label">Week of {date(activeWeek)}</h3>
           <div className="demo-metrics" aria-label="Selected week totals">
             <div><span>Roles assigned</span><strong>{roleRows.filter(row => !row.previous_role && row.new_role).length}</strong></div>

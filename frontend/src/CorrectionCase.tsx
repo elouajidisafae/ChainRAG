@@ -237,10 +237,11 @@ export function CorrectionCase({ workspace, queryId, manager, userId, preferredS
   </WorkspaceDialog>;
 }
 
-export function CorrectionRequests({ workspace, onBusy }: { workspace: string; onBusy: (busy: boolean) => void }) {
+export function CorrectionRequests({ workspace, onBusy, chart = false }: { workspace: string; onBusy: (busy: boolean) => void; chart?: boolean }) {
   const [requests, setRequests] = useState<CaseDetails[]>();
   const [error, setError] = useState(false);
   const [selected, setSelected] = useState('');
+  const [filter, setFilter] = useState('');
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -252,7 +253,14 @@ export function CorrectionRequests({ workspace, onBusy }: { workspace: string; o
     return () => controller.abort();
   }, [workspace, revision]);
 
-  return <section className="upload-card" aria-labelledby="correction-requests">
+  const counts = new Map<string, number>();
+  for (const item of requests ?? []) {
+    const status = item.correction_case.status ?? 'OPEN';
+    counts.set(status, (counts.get(status) ?? 0) + 1);
+  }
+  const activeFilter = chart && counts.has(filter) ? filter : '';
+  const visible = requests?.filter(item => !activeFilter || (item.correction_case.status ?? 'OPEN') === activeFilter);
+  return <section className={chart ? 'upload-card document-list' : 'upload-card'} aria-labelledby="correction-requests">
     <div className="version-heading"><h2 id="correction-requests">Correction requests</h2>
       {requests?.some(item => item.correction_case.status === 'CORRECTION_REQUESTED') && <span className="table-status table-status-pending" role="status">
         {requests.filter(item => item.correction_case.status === 'CORRECTION_REQUESTED').length} awaiting correction
@@ -260,13 +268,23 @@ export function CorrectionRequests({ workspace, onBusy }: { workspace: string; o
     {error ? <p role="alert">Could not load correction requests.</p>
       : !requests ? <p role="status">Loading requests…</p>
       : requests.length === 0 ? <p className="source-meta">No assigned corrections.</p>
-      : <ul className="document-rows">{requests.map(item => <li key={item.query_id} className="document-row">
+      : <>
+        {chart && <div className="manager-report-chart" role="group" aria-label="Filter correction requests">
+          {[...counts].map(([status, count]) => <button key={status} type="button" aria-pressed={activeFilter === status}
+            onClick={() => setFilter(activeFilter === status ? '' : status)}>
+            <span>{caseStatusLabels[status] ?? 'Open'}</span><strong>{count}</strong>
+            <span className="manager-report-track" aria-hidden="true"><span
+              className={['CORRECTED', 'RESOLVED'].includes(status) ? 'correction-completed' : undefined}
+              style={{ width: 100 * count / requests.length + '%' }} /></span>
+          </button>)}
+        </div>}
+        <ul className="document-rows">{visible?.map(item => <li key={item.query_id} className="document-row">
         <div><strong>{item.correction_case.doc_id}</strong><p className="source-meta">Version {item.correction_case.source_version}</p></div>
         <span className={`table-status table-status-${['CORRECTED', 'RESOLVED'].includes(item.correction_case.status ?? '') ? 'approved' : 'pending'}`}>
           {caseStatusLabels[item.correction_case.status ?? ''] ?? 'Open'}
         </span>
         <button className="outline-button" onClick={() => setSelected(item.query_id)}>Open case</button>
-      </li>)}</ul>}
+      </li>)}</ul></>}
     {selected && <CorrectionCase workspace={workspace} queryId={selected} manager={false} onBusy={onBusy}
       onClose={() => setSelected('')} onChanged={() => setRevision(value => value + 1)} />}
   </section>;

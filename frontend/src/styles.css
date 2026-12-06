@@ -711,3 +711,7 @@ h1, h2, h3, p { margin: 0; }
 @media (max-width: 420px) {
   .manager-trend-axis time:nth-child(even):not(:last-child) { visibility: hidden; }
 }
+
+.document-overview-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 16px; margin-block: 15px; }
+.document-overview-charts > div { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.manager-report-track > .correction-completed:first-child { background: var(--accent); }
