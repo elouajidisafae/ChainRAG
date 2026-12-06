@@ -77,6 +77,13 @@ def test_private_history_on_postgresql(monkeypatch):
             assert payload.pop("actor_id") == admin
             workspaces.append({**payload, "is_active": True})
             return httpx.Response(200, json={"status": "OK"})
+        if workspaces and request.url.path == f"/fabric/workspaces/{workspaces[0]['workspace_id']}/role-history":
+            assert request.method == "GET"
+            return httpx.Response(200, json=[{
+                "workspace_id": workspaces[0]["workspace_id"], "user_id": workspaces[0]["owner_id"],
+                "actor_id": admin, "previous_role": "", "new_role": "Workspace Manager",
+                "reason": "ONBOARDING", "tx_id": "a" * 64,
+            }])
         if request.url.path == "/fabric/admin/workspaces/WS_MANAGED/access":
             assert json.loads(request.content) == {"user_id": auditor, "role": "Auditor", "active": True, "reason": "AUDIT_MANDATE", "actor_id": admin}
             members.append({"workspace_id": "WS_MANAGED", "user_id": auditor, "role": "Auditor",
@@ -310,6 +317,7 @@ def test_private_history_on_postgresql(monkeypatch):
         weekly = summary.json()
         assert sum(bucket["count"] for bucket in weekly["buckets"]) == len(weekly["entries"]) == 1
         assert weekly["entries"][0]["action"] == "workspace_created"
+        assert weekly["entries"][0]["tx_id"] == "a" * 64
         assert administrator.get(summary_path, params={"week": 1}).json()["entries"] == []
         assert [item["action"] for item in first.get("/activity", params={
             "workspace": "WS_TEST", "action": "conversation",

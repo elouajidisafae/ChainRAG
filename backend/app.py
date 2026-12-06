@@ -523,9 +523,22 @@ def create_app() -> FastAPI:
                 }).raise_for_status().json()
                 if not isinstance(result, dict) or result.get("status") != "OK":
                     raise HTTPException(502, "Fabric did not confirm workspace creation.")
+                tx_id = None
+                try:
+                    events = gateway.get(f"/fabric/workspaces/{workspace_id}/role-history", timeout=8).raise_for_status().json()
+                    initial = events[0] if isinstance(events, list) and events else None
+                    if isinstance(initial, dict) and all(initial.get(field) == expected for field, expected in {
+                        "workspace_id": workspace_id, "user_id": request.owner_id, "actor_id": actor,
+                        "previous_role": "", "new_role": "Workspace Manager", "reason": "ONBOARDING",
+                    }.items()):
+                        digest = initial.get("tx_id")
+                        if isinstance(digest, str) and len(digest) == 64 and all(char in "0123456789abcdef" for char in digest):
+                            tx_id = digest
+                except (httpx.HTTPError, ValueError):
+                    logger.warning("Could not read the initial Fabric role transaction for %s", workspace_id)
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Could not create the workspace in Fabric.") from exc
-        record_activity(actor, None, "workspace_created", f"{name} ({request.owner_id})", "created")
+        record_activity(actor, None, "workspace_created", f"{name} ({request.owner_id})", "created", tx_id)
         return AdminWorkspace(workspace_id=workspace_id, name=name, owner_id=request.owner_id, is_active=True)
 
     @app.get("/admin/workspaces/{workspace_id}/access", dependencies=[Depends(require_system_admin)])
