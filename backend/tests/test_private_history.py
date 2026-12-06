@@ -1,5 +1,6 @@
 import json
 import os
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -75,7 +76,7 @@ def test_private_history_on_postgresql(monkeypatch):
         if request.url.path == "/fabric/workspaces" and request.method == "POST":
             payload = json.loads(request.content)
             assert payload.pop("actor_id") == admin
-            workspaces.append({**payload, "is_active": True})
+            workspaces.append({**payload, "is_active": True, "created_at": datetime.now(timezone.utc).isoformat()})
             return httpx.Response(200, json={"status": "OK"})
         if workspaces and request.url.path == f"/fabric/workspaces/{workspaces[0]['workspace_id']}/role-history":
             assert request.method == "GET"
@@ -318,6 +319,14 @@ def test_private_history_on_postgresql(monkeypatch):
         assert sum(bucket["count"] for bucket in weekly["buckets"]) == len(weekly["entries"]) == 1
         assert weekly["entries"][0]["action"] == "workspace_created"
         assert weekly["entries"][0]["tx_id"] == "a" * 64
+        with store.connect() as db:
+            db.execute("UPDATE account_activity SET tx_id = NULL WHERE user_id = %s AND action = 'workspace_created' AND workspace_id IS NULL", (admin,))
+        params = {"action": "workspace_created"}
+        historical = administrator.get(summary_path, params=params).json()["entries"]
+        assert historical[0]["tx_id"] == "a" * 64
+        workspaces.append({**workspaces[0], "workspace_id": "WS_AMBIGUOUS"})
+        assert administrator.get(summary_path, params=params).json()["entries"][0]["tx_id"] is None
+        workspaces.pop()
         assert administrator.get(summary_path, params={"week": 1}).json()["entries"] == []
         assert [item["action"] for item in first.get("/activity", params={
             "workspace": "WS_TEST", "action": "conversation",

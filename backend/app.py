@@ -6,6 +6,7 @@ from dataclasses import asdict, replace
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
+from time import monotonic
 from typing import Literal
 from urllib.parse import quote, urlsplit
 from uuid import UUID, uuid4
@@ -397,6 +398,53 @@ def create_app() -> FastAPI:
         )
         return {**result, "workspaces": memberships, "is_admin": is_admin}
 
+    def initial_workspace_tx(gateway, workspace_id, owner_id, actor, timeout):
+        events = gateway.get(f"/fabric/workspaces/{quote(workspace_id, safe='')}/role-history", timeout=timeout).raise_for_status().json()
+        initial = events[0] if isinstance(events, list) and events else None
+        if isinstance(initial, dict) and all(initial.get(field) == expected for field, expected in {
+            "workspace_id": workspace_id, "user_id": owner_id, "actor_id": actor,
+            "previous_role": "", "new_role": "Workspace Manager", "reason": "ONBOARDING",
+        }.items()):
+            digest = initial.get("tx_id")
+            if isinstance(digest, str) and len(digest) == 64 and all(char in "0123456789abcdef" for char in digest):
+                return digest
+        return None
+
+    def enrich_workspace_creation_activity(entries, actor):
+        older = [entry for entry in entries if entry["action"] == "workspace_created" and not entry["tx_id"]]
+        if not older:
+            return
+        deadline = monotonic() + 4
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=2) as gateway:
+                directory = gateway.get("/fabric/admin/workspaces").raise_for_status().json()
+                if not isinstance(directory, list):
+                    return
+                by_name = {}
+                for workspace in directory:
+                    try:
+                        created = datetime.fromisoformat(workspace["created_at"])
+                        if created.tzinfo is not None:
+                            by_name.setdefault(workspace["name"], []).append((workspace["workspace_id"], created))
+                    except (ValueError, TypeError, KeyError):
+                        continue
+                for entry in older:
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        break
+                    name, separator, owner = entry["target"].rpartition(" (")
+                    if not separator or not owner.endswith(")"):
+                        continue
+                    candidates = [workspace_id for workspace_id, created in by_name.get(name, [])
+                                  if timedelta(0) <= entry["occurred_at"] - created <= timedelta(minutes=2)]
+                    if len(candidates) == 1:
+                        try:
+                            entry["tx_id"] = initial_workspace_tx(gateway, candidates[0], owner[:-1], actor, min(2, remaining))
+                        except (httpx.HTTPError, ValueError):
+                            continue
+        except (httpx.HTTPError, ValueError):
+            logger.warning("Could not enrich historical workspace creation activity from Fabric")
+
     @app.get("/admin/activity-summary")
     def admin_activity_summary(
         user_id: str = Depends(require_system_admin),
@@ -411,7 +459,9 @@ def create_app() -> FastAPI:
         monday = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
         start = monday - timedelta(weeks=period - 1)
         selected = monday - timedelta(weeks=week)
-        return history.admin_activity_summary(user_id, start, selected, selected + timedelta(weeks=1), now, action)
+        summary = history.admin_activity_summary(user_id, start, selected, selected + timedelta(weeks=1), now, action)
+        enrich_workspace_creation_activity(summary["entries"], user_id)
+        return summary
 
     @app.get("/admin/maintenance", response_model=list[ServiceCheck], dependencies=[Depends(require_system_admin)])
     def maintenance():
@@ -525,15 +575,7 @@ def create_app() -> FastAPI:
                     raise HTTPException(502, "Fabric did not confirm workspace creation.")
                 tx_id = None
                 try:
-                    events = gateway.get(f"/fabric/workspaces/{workspace_id}/role-history", timeout=8).raise_for_status().json()
-                    initial = events[0] if isinstance(events, list) and events else None
-                    if isinstance(initial, dict) and all(initial.get(field) == expected for field, expected in {
-                        "workspace_id": workspace_id, "user_id": request.owner_id, "actor_id": actor,
-                        "previous_role": "", "new_role": "Workspace Manager", "reason": "ONBOARDING",
-                    }.items()):
-                        digest = initial.get("tx_id")
-                        if isinstance(digest, str) and len(digest) == 64 and all(char in "0123456789abcdef" for char in digest):
-                            tx_id = digest
+                    tx_id = initial_workspace_tx(gateway, workspace_id, request.owner_id, actor, 8)
                 except (httpx.HTTPError, ValueError):
                     logger.warning("Could not read the initial Fabric role transaction for %s", workspace_id)
         except (httpx.HTTPError, ValueError) as exc:
